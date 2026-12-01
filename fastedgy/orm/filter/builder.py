@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass, field
 from functools import reduce
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from sqlalchemy import (
     JSON as SaJSON,
@@ -69,7 +69,7 @@ from fastedgy.orm.filter.operators import (
     FILTER_OPERATORS_SQL_UNPACK,
 )
 from fastedgy.orm.filter.parser import parse_filter_input
-from fastedgy.orm.filter.search_parser import parse_search_input
+from fastedgy.orm.filter.search_parser import FUZZY_MAX_CORRECTIONS, parse_search_input, search_pieces
 from fastedgy.orm.filter.types import (
     Filter,
     FilterCondition,
@@ -998,47 +998,64 @@ def _resolve_fulltext_field(model_cls: type[Model], field_path: str) -> tuple[ty
     return current_cls, str(current_cls.meta.tablename), parts[-1]
 
 
+class FulltextColumn(NamedTuple):
+    model: type[Model]
+    table: str
+    column: str
+    language: str
+
+    @property
+    def qualified(self) -> str:
+        return f"{self.table}.{self.column}"
+
+
+def fulltext_column(model_cls: type[Model], field_path: str = "search_value") -> FulltextColumn:
+    """The tsvector column a fulltext search of `field_path` reads, in the locale of the request."""
+    target_cls, tablename, field_name = _resolve_fulltext_field(model_cls, field_path)
+    locale = _get_fulltext_locale()
+
+    return FulltextColumn(target_cls, tablename, f"{field_name}_{locale}", get_pg_language(locale))
+
+
 def _build_fulltext_search_expression(model_cls: type[Model], field_path: str, value: Any) -> Any:
     """
     Build a fulltext search WHERE expression:
     tablename.column_locale @@ to_tsquery('language', unaccent('parsed_tsquery'))
     """
-    _target_cls, tablename, field_name = _resolve_fulltext_field(model_cls, field_path)
-    locale = _get_fulltext_locale()
-    pg_language = get_pg_language(locale)
-    column_name = f"{field_name}_{locale}"
+    column = fulltext_column(model_cls, field_path)
 
     parsed = parse_search_input(value)
     if not parsed:
         return None
 
     try:
-        return text(f"{tablename}.{column_name} @@ to_tsquery('{pg_language}', unaccent(:search_value))").bindparams(
+        return text(f"{column.qualified} @@ to_tsquery('{column.language}', unaccent(:search_value))").bindparams(
             search_value=parsed
         )
     except Exception:
-        return text(f"{tablename}.{column_name} @@ to_tsquery('{pg_language}', :search_value)").bindparams(
+        return text(f"{column.qualified} @@ to_tsquery('{column.language}', :search_value)").bindparams(
             search_value=parsed
         )
 
 
-FUZZY_MAX_CORRECTIONS = 8
-
-
-def _fuzzy_vocabulary_sql(model_cls: type[Model], tablename: str, column_name: str) -> str | None:
+def fuzzy_vocabulary_sql(model_cls: type[Model], field_path: str = "search_value") -> str | None:
+    """The query `ts_stat` reads the words of `field_path` from, over the rows the request may read."""
     from fastedgy import context
     from fastedgy.models.mixins import WorkspaceableMixin, _workspace_filter_applies
 
+    column = fulltext_column(model_cls, field_path)
+    target_cls = column.model
+
     if (
-        issubclass(model_cls, WorkspaceableMixin)
-        and _workspace_filter_applies(model_cls)
+        issubclass(target_cls, WorkspaceableMixin)
+        and _workspace_filter_applies(target_cls)
         and context.get_workspace_id() is None
     ):
         return None
 
-    table = model_cls.table
-    query = sa_select(literal_column(f"{tablename}.{column_name}")).select_from(table)
-    readable = _readable_rows(model_cls, table, set())
+    table = target_cls.table
+    query = sa_select(literal_column(column.qualified)).select_from(table)
+    readable = _readable_rows(target_cls, table, set())
 
     if readable is not None:
         query = query.where(readable)
@@ -1049,130 +1066,54 @@ def _fuzzy_vocabulary_sql(model_cls: type[Model], tablename: str, column_name: s
         return None
 
 
-def _fuzzy_correct_sql(param_name: str) -> str:
+def fuzzy_correct_sql(term: str, words: str = "ts_stat(:_fuzzy_vocabulary)") -> str:
     """
-    Build a SQL subquery that corrects a single term via ts_stat + pg_trgm similarity,
-    over the vocabulary of the rows the request may read.
-    Returns the corrected word or the original term if no match.
+    The SQL that swaps `term` (any SQL expression) for its closest word of `words`, a relation
+    with a `word` column, through pg_trgm similarity, or keeps it when none is close enough.
     """
     return (
         f"coalesce("
-        f"(SELECT word FROM ts_stat(:_fuzzy_vocabulary) "
-        f"WHERE similarity(word, :{param_name}) > 0.3 "
-        f"ORDER BY similarity(word, :{param_name}) DESC LIMIT 1), "
-        f":{param_name})"
+        f"(SELECT word FROM {words} "
+        f"WHERE similarity(word, {term}) > 0.3 "
+        f"ORDER BY similarity(word, {term}) DESC LIMIT 1), "
+        f"{term})"
     )
 
 
 def _build_fulltext_fuzzy_expression(model_cls: type[Model], field_path: str, value: Any) -> Any:
     """
-    Build a fulltext search expression with inline fuzzy term correction.
-    Each term is corrected via a ts_stat subquery using pg_trgm similarity,
-    then used in a standard tsquery. All in one SQL query, sync, no round-trip.
+    Build a fulltext search expression with inline fuzzy term correction: a row matches the
+    tsquery as typed, or the tsquery whose first words are corrected against the vocabulary
+    of the column. All in one SQL query, no round-trip.
     """
-    from fastedgy.orm.filter.search_parser import _normalize_input, _tokenize
+    column = fulltext_column(model_cls, field_path)
 
-    target_cls, tablename, field_name = _resolve_fulltext_field(model_cls, field_path)
-    locale = _get_fulltext_locale()
-    pg_language = get_pg_language(locale)
-    column_name = f"{field_name}_{locale}"
-
-    raw_value = value.strip()
-    if not raw_value:
+    if not value.strip():
         return None
 
-    # Normalize first: tokenizing the raw value let quotes and apostrophes
-    # through, and they end up in the tsquery the correction subquery builds.
-    tokens = _tokenize(_normalize_input(raw_value))
-    if not tokens:
+    vocabulary = fuzzy_vocabulary_sql(model_cls, field_path)
+    pieces = search_pieces(value, FUZZY_MAX_CORRECTIONS if vocabulary is not None else 0)
+
+    if not pieces:
         return None
 
-    tsquery_parts = []
-    bind_params: dict[str, Any] = {}
-    param_idx = 0
-    vocabulary = _fuzzy_vocabulary_sql(target_cls, tablename, column_name)
+    bind_params: dict[str, Any] = {"_original_search": "".join(piece.text for piece in pieces)}
+    corrected = []
 
-    def correct(param_name: str) -> str:
-        if vocabulary is None or param_idx >= FUZZY_MAX_CORRECTIONS:
-            return f":{param_name}"
+    for index, piece in enumerate(pieces):
+        param_name = f"ft_{index}"
+        bind_params[param_name] = piece.text
+        corrected.append(fuzzy_correct_sql(f":{param_name}") if piece.correctable else f":{param_name}")
 
+    if any(piece.correctable for piece in pieces):
         bind_params["_fuzzy_vocabulary"] = vocabulary
 
-        return _fuzzy_correct_sql(param_name)
-
-    for token in tokens:
-        if token.type == "phrase":
-            # Correct each word in the phrase
-            phrase_words = token.value.split(" <-> ")
-            corrected_words = []
-            for word in phrase_words:
-                param_name = f"ft_{param_idx}"
-                bind_params[param_name] = word
-                corrected_words.append(correct(param_name))
-                param_idx += 1
-            # phrase: word1 <-> word2 (no :*)
-            phrase_expr = " || ' <-> ' || ".join(corrected_words)
-            tsquery_parts.append(("mandatory", f"({phrase_expr})"))
-
-        elif token.type == "mandatory":
-            bare = token.value.rstrip(":*")
-            param_name = f"ft_{param_idx}"
-            bind_params[param_name] = bare
-            corrected = correct(param_name)
-            tsquery_parts.append(("mandatory", f"({corrected} || ':*')"))
-            param_idx += 1
-
-        elif token.type == "excluded":
-            bare = token.value.rstrip(":*")
-            param_name = f"ft_{param_idx}"
-            bind_params[param_name] = bare
-            corrected = correct(param_name)
-            tsquery_parts.append(("excluded", f"({corrected} || ':*')"))
-            param_idx += 1
-
-        else:  # bare
-            bare = token.value.rstrip(":*")
-            param_name = f"ft_{param_idx}"
-            bind_params[param_name] = bare
-            corrected = correct(param_name)
-            tsquery_parts.append(("optional", f"({corrected} || ':*')"))
-            param_idx += 1
-
-    if not tsquery_parts:
-        return None
-
-    # Build the combined tsquery expression
-    optional = [expr for typ, expr in tsquery_parts if typ == "optional"]
-    mandatory = [expr for typ, expr in tsquery_parts if typ == "mandatory"]
-    excluded = [expr for typ, expr in tsquery_parts if typ == "excluded"]
-
-    query_parts = []
-    if optional:
-        or_expr = " || ' | ' || ".join(optional)
-        if len(optional) > 1:
-            query_parts.append(f"'(' || {or_expr} || ')'")
-        else:
-            query_parts.append(or_expr)
-    for expr in mandatory:
-        query_parts.append(f"'(' || {expr} || ')'")
-    for expr in excluded:
-        query_parts.append(f"'!(' || {expr} || ')'")
-
-    combined_tsquery = " || ' & ' || ".join(query_parts)
-
-    # Parse the original input as-is for prefix matching (like "search" operator)
-    original_parsed = parse_search_input(value)
-
-    if original_parsed:
-        # OR between original prefix match and fuzzy-corrected match
-        sql_expr = (
-            f"({tablename}.{column_name} @@ to_tsquery('{pg_language}', unaccent(:_original_search))"
-            f" OR "
-            f"{tablename}.{column_name} @@ to_tsquery('{pg_language}', unaccent({combined_tsquery})))"
-        )
-        bind_params["_original_search"] = original_parsed
-    else:
-        sql_expr = f"{tablename}.{column_name} @@ to_tsquery('{pg_language}', unaccent({combined_tsquery}))"
+    combined_tsquery = " || ".join(corrected)
+    sql_expr = (
+        f"({column.qualified} @@ to_tsquery('{column.language}', unaccent(:_original_search))"
+        f" OR "
+        f"{column.qualified} @@ to_tsquery('{column.language}', unaccent({combined_tsquery})))"
+    )
 
     return text(sql_expr).bindparams(**bind_params)
 
@@ -1214,26 +1155,21 @@ def _add_fulltext_rank_extra_select(query: QuerySet, filters: Filter | None) -> 
     if not search_rules:
         return query
 
-    locale = _get_fulltext_locale()
-    pg_language = get_pg_language(locale)
-
     for field_path, tsqueries in search_rules.items():
         # The rows of a related model rank nothing of the queried one.
         if "." in field_path:
             continue
 
-        _target_cls, tablename, field_name = _resolve_fulltext_field(query.model_class, field_path)
-        column_name = f"{field_name}_{locale}"
-        qualified_column = f"{tablename}.{column_name}"
+        column = fulltext_column(query.model_class, field_path)
         label_name = f"_{field_path}_rank"
 
         # Each tsquery comes from the search box, so the rank reads it as a bound parameter.
-        language = sa_cast(literal(pg_language), postgresql.REGCONFIG)
+        language = sa_cast(literal(column.language), postgresql.REGCONFIG)
         tsquery = reduce(
             lambda left, right: left.op("||")(right),
             (func.to_tsquery(language, func.unaccent(literal(tq))) for tq in tsqueries),
         )
-        rank_expr = func.ts_rank(literal_column(qualified_column), tsquery).label(label_name)
+        rank_expr = func.ts_rank(literal_column(column.qualified), tsquery).label(label_name)
 
         query = cast(QuerySet, query.extra_select(cast(Any, rank_expr)))
 

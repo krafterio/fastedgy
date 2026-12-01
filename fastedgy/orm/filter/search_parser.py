@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import NamedTuple
 
 # Unicode DOUBLE quote characters → normalized to ASCII ", the phrase delimiter.
 # The single ones are deliberately absent: a phone keyboard types an apostrophe
@@ -56,44 +57,59 @@ def parse_search_input(raw: str) -> str:
     - Multiple bare words → OR between them
     - +/- terms are combined with AND to the rest
     """
-    raw = _normalize_input(raw.strip())
-    if not raw.strip():
-        return ""
+    return "".join(piece.text for piece in search_pieces(raw))
 
-    tokens = _tokenize(raw)
-    if not tokens:
-        return ""
 
-    mandatory = []
-    excluded = []
-    optional = []
+FUZZY_MAX_CORRECTIONS = 8
 
-    for token in tokens:
+
+class SearchPiece(NamedTuple):
+    text: str
+    correctable: bool = False
+
+
+def search_pieces(raw: str, max_corrections: int = FUZZY_MAX_CORRECTIONS) -> list[SearchPiece]:
+    """
+    The tsquery of `parse_search_input` cut into pieces whose texts, joined, give it back.
+    The first `max_corrections` words are flagged `correctable`: a fuzzy search swaps each
+    of them for its closest word of the vocabulary before joining.
+    """
+    words = 0
+
+    def word(text: str) -> SearchPiece:
+        nonlocal words
+        words += 1
+        return SearchPiece(text, words <= max_corrections)
+
+    def joined(groups: list[list[SearchPiece]], separator: str) -> list[SearchPiece]:
+        return [piece for i, group in enumerate(groups) for piece in [SearchPiece(separator)][:i] + group]
+
+    optional: list[list[SearchPiece]] = []
+    mandatory: list[list[SearchPiece]] = []
+    excluded: list[list[SearchPiece]] = []
+
+    for token in _tokenize(_normalize_input(raw.strip())):
+        if token.type == "phrase":
+            phrase = joined([[word(text)] for text in token.value.split(" <-> ")], " <-> ")
+            mandatory.append([SearchPiece("("), *phrase, SearchPiece(")")])
+            continue
+
+        term = [word(token.value.removesuffix(":*")), SearchPiece(":*")]
+
         if token.type == "mandatory":
-            mandatory.append(token.value)
+            mandatory.append([SearchPiece("("), *term, SearchPiece(")")])
         elif token.type == "excluded":
-            excluded.append(token.value)
-        elif token.type == "phrase":
-            mandatory.append(token.value)
+            excluded.append([SearchPiece("!("), *term, SearchPiece(")")])
         else:
-            optional.append(token.value)
+            optional.append(term)
 
-    parts = []
+    parts = mandatory + excluded
 
     if optional:
-        or_expr = " | ".join(optional)
-        if len(optional) > 1:
-            parts.append(f"({or_expr})")
-        else:
-            parts.append(or_expr)
+        either = joined(optional, " | ")
+        parts.insert(0, [SearchPiece("("), *either, SearchPiece(")")] if len(optional) > 1 else either)
 
-    for term in mandatory:
-        parts.append(f"({term})")
-
-    for term in excluded:
-        parts.append(f"!({term})")
-
-    return " & ".join(parts)
+    return joined(parts, " & ")
 
 
 class _Token:

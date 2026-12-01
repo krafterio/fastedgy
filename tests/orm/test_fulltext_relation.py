@@ -89,3 +89,20 @@ async def test_a_fuzzy_search_corrects_a_bounded_number_of_words(setup_db: FastE
     rows = await filter_query(Product.query, R("search_value", "search_fuzzy", "widgte " + "zz " * 40)).all()
 
     assert [row.name for row in rows] == ["Widget"]
+
+
+async def test_a_caller_corrects_its_own_words_against_the_vocabulary_read_once(setup_db: FastEdgy) -> None:
+    from sqlalchemy import text
+
+    from fastedgy.orm.filter import fuzzy_correct_sql, fuzzy_vocabulary_sql
+
+    await _commented()
+    statement = text(
+        "WITH vocabulary AS MATERIALIZED (SELECT word FROM ts_stat(:vocabulary)) "
+        f"SELECT term, {fuzzy_correct_sql('term', 'vocabulary')} "
+        "FROM unnest(CAST(:terms AS text[])) AS term"
+    ).bindparams(vocabulary=fuzzy_vocabulary_sql(Product), terms=["widgte", "gadgte", "zzzz"])
+
+    rows = await Product.query.database.fetch_all(statement)
+
+    assert {row[0]: row[1] for row in rows} == {"widgte": "widget", "gadgte": "gadget", "zzzz": "zzzz"}

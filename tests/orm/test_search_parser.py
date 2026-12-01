@@ -3,7 +3,7 @@
 
 import pytest
 
-from fastedgy.orm.filter.search_parser import parse_search_input
+from fastedgy.orm.filter.search_parser import parse_search_input, search_pieces
 
 
 @pytest.mark.parametrize(
@@ -57,3 +57,28 @@ def test_operators_are_preserved() -> None:
 )
 def test_a_vulgar_fraction_is_a_separator(raw: str, parsed: str) -> None:
     assert parse_search_input(raw) == parsed
+
+
+@pytest.mark.parametrize(
+    ("raw", "words"),
+    [
+        ("Farine", ["Farine"]),
+        ("oignons rouges", ["oignons", "rouges"]),
+        ("huile d'olive", ["huile", "d", "olive"]),
+        ("+bio -sucre lait", ["bio", "sucre", "lait"]),
+        ('sel "de guérande"', ["sel", "de", "guérande"]),
+        ("pomme-de-terre", ["pomme-de-terre"]),
+    ],
+)
+def test_the_pieces_join_back_into_the_tsquery_and_flag_only_its_words(raw: str, words: list[str]) -> None:
+    pieces = search_pieces(raw)
+
+    assert "".join(piece.text for piece in pieces) == parse_search_input(raw)
+    assert sorted(piece.text for piece in pieces if piece.correctable) == sorted(words)
+
+
+def test_the_pieces_flag_no_more_words_than_the_corrections_allowed() -> None:
+    pieces = search_pieces("one two three", max_corrections=2)
+
+    assert [piece.text for piece in pieces if piece.correctable] == ["one", "two"]
+    assert "".join(piece.text for piece in pieces) == "(one:* | two:* | three:*)"

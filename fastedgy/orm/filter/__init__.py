@@ -4,8 +4,12 @@
 # Operators
 # Builder
 from fastedgy.orm.filter.builder import (
+    FulltextColumn,
     build_filter_expression,
     filter_query,
+    fulltext_column,
+    fuzzy_correct_sql,
+    fuzzy_vocabulary_sql,
 )
 
 # Global filters
@@ -37,6 +41,14 @@ from fastedgy.orm.filter.parser import (
     parse_filter_input_array_to_tuple,
     parse_filter_input_str,
     parse_filter_input_tuple,
+)
+
+# Search
+from fastedgy.orm.filter.search_parser import (
+    FUZZY_MAX_CORRECTIONS,
+    SearchPiece,
+    parse_search_input,
+    search_pieces,
 )
 
 # Types
@@ -115,6 +127,15 @@ __all__ = [
     # Builder
     "build_filter_expression",
     "filter_query",
+    "FulltextColumn",
+    "fulltext_column",
+    "fuzzy_vocabulary_sql",
+    "fuzzy_correct_sql",
+    # Search
+    "FUZZY_MAX_CORRECTIONS",
+    "SearchPiece",
+    "parse_search_input",
+    "search_pieces",
     # Global filters
     "GlobalFilter",
     "GlobalFilterRegistry",

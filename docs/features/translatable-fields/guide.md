@@ -30,7 +30,7 @@ FALLBACK_LOCALE=en
 AVAILABLE_LOCALES=["en","fr","de"]
 ```
 
-- `fallback_locale` is the locale every record always has a text in, and the one a locale without a translation reads.
+- `fallback_locale` is the one a locale without a translation reads first. A record without a text in it reads its first available locale.
 - `available_locales` is what the `Accept-Language` header can select, the locales a write accepts, and the locales `_ts()` writes. A regional locale (`fr-CA`) sits beside its language (`fr`).
 
 ## Choose the locale
@@ -60,7 +60,7 @@ A read answers the first text it finds, in this order:
 1. The current locale, `fr-CA`
 2. Its language, `fr`
 3. The fallback locale
-4. Each available locale, in the order of `available_locales`: only a record written before the fallback changed lacks the fallback
+4. Each available locale, in the order of `available_locales`, for a record without a text in the fallback locale
 5. The text of its only locale, when the record holds a single one outside them
 
 It is `None` when the record holds no text at all, or several texts and none of these locales.
@@ -88,14 +88,14 @@ with context.locale("de"):
 
 The rules every write follows, whether it comes from `save()`, `update()`, `QuerySet.update()`, `bulk_create()` or `bulk_update()`:
 
-- **The fallback is filled**: a record created in `fr` gets its text in the fallback locale too, `{"en": "Chaise", "fr": "Chaise"}`, so every locale reads something.
+- **Only the locale written is stored**: a record created in `fr` holds `{"fr": "Chaise"}`, and a read in `en` gives "Chaise" through the order above.
 - **Rewriting what a locale reads changes nothing**: a record read in `fr` through the fallback, then saved for another field, does not turn the fallback text into a French translation.
 - **`None` removes the locale**: the other locales keep their text. A document left without any locale is `NULL`.
 - **Only the available locales**: a write in a locale outside `available_locales` (and the fallback) raises a `ValueError`.
 
 ### Write several locales
 
-A dict keyed by locale sets each locale it names, with the same rules: the others keep their text, `None` removes one, and the fallback is filled from the first text when the record has none yet.
+A dict keyed by locale sets each locale it names, with the same rules: the others keep their text, `None` removes one.
 
 ```python
 product = await Product.query.create(name={"en": "Chair", "fr": "Chaise"})
@@ -103,11 +103,11 @@ product = await Product.query.create(name={"en": "Chair", "fr": "Chaise"})
 await product.update(name={"de": "Stuhl", "fr": None})  # {"en": "Chair", "de": "Stuhl"}
 ```
 
-Each text is validated as a plain value would be (`max_length`, `min_length`, `pattern`), the keys must be available locales, and a field that is not `null=True` refuses `None` for its fallback locale. A record created with such a field takes a text in one locale at least: `{}` or `{"de": None}` raises a `ValueError`, a `422` through the API. Until it is saved, the attribute holds the dict; once saved, it reads the text of the current locale.
+Each text is validated as a plain value would be (`max_length`, `min_length`, `pattern`), and the keys must be available locales. A record created with a field that is not `null=True` takes a text in one locale at least: `{}` or `{"de": None}` raises a `ValueError`, a `422` through the API. An update leaving it without any text is refused, a `400` through the API. Until it is saved, the attribute holds the dict; once saved, it reads the text of the current locale.
 
 ### Write every locale from the catalogs
 
-A message marked with `_ts()` writes its translation in every available locale, read from your `.po` catalogs. Only the locales the message is translated in are stored, the fallback always:
+A message marked with `_ts()` writes its translation in every available locale, read from your `.po` catalogs. Only the locales the message is translated in are stored, the source locale always:
 
 ```python
 from fastedgy.i18n import _ts
@@ -143,7 +143,7 @@ await fetch_translations(Product, [1, 2])  # {1: {"name": {...}, "description": 
 
 ## Query
 
-Filters compare the text of the current locale, the fallback's when it has none. Every text operator works, with keyword lookups as with the query builder:
+Filters compare the text a read gives in the current locale. Every text operator works, with keyword lookups as with the query builder:
 
 ```python
 from fastedgy.orm.filter import R
@@ -256,8 +256,8 @@ def downgrade():
     op.convert_from_translatable("products", "name", fallback_locale="en", type_=sa.VARCHAR(length=200))
 ```
 
-- To translatable, each text becomes the text of the fallback locale: `"Chair"` becomes `{"en": "Chair"}`, `NULL` stays `NULL`.
-- Back to text, the text of the fallback locale is kept and the other translations are dropped.
+- To translatable, each text becomes the text of the source locale (`source_locale`, else the fallback locale): `"Chair"` becomes `{"en": "Chair"}`, `NULL` stays `NULL`.
+- Back to text, the text of that locale is kept and the other translations are dropped.
 
 A hand-written migration can use the SQL helpers in its own `alter_column`:
 
@@ -276,7 +276,9 @@ Changing `max_length`, or moving between `CharField` and `TextField`, needs no m
 
 ### Change the fallback locale
 
-The fallback locale is a setting, no part of the schema: autogenerate cannot see it change. The records written before read their first available locale, in the order of `available_locales`, in a locale they lack: a migration giving each of them a text in the new fallback keeps the reads, the filters and the search in line:
+The fallback locale is a setting, no part of the schema: autogenerate cannot see it change, and the records need none. A locale they lack reads the new fallback, else their first available locale. The search vectors are stored: rebuild them with `fastedgy db fulltext-reindex` once the setting changes.
+
+To copy a text into the new fallback all the same:
 
 ```python
 def upgrade():
@@ -287,5 +289,5 @@ Each record without a text in `fr` takes its `en` one; a record holding neither 
 
 ## Best practices
 
-- **Keep the fallback locale stable**, and fill the new one in a migration when it changes.
+- **Rebuild the search vectors** when the fallback locale changes.
 - **Seed with `_ts()`**: reference data then follows your catalogs on every `init-data` run.

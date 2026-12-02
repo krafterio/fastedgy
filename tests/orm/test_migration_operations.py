@@ -5,6 +5,7 @@ import io
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from alembic.autogenerate import compare_metadata, produce_migrations, render_python_code
 from alembic.migration import MigrationContext
@@ -160,7 +161,11 @@ def _diff(connection: Any, table: sa.Table) -> Any:
     return script
 
 
-async def test_a_text_column_turning_translatable_keeps_its_values_as_the_fallback(setup_db: FastEdgy) -> None:
+@pytest.mark.parametrize(("source_locale", "locale"), [(None, "en"), ("fr", "fr")])
+async def test_a_text_column_turning_translatable_keeps_its_values_in_the_source_locale(
+    setup_db: FastEdgy, override_settings: Callable[..., None], source_locale: str | None, locale: str
+) -> None:
+    override_settings(available_locales=["en", "fr"], fallback_locale="en", source_locale=source_locale)
     database = get_service(Registry).database
     translatable = sa.Table(
         "test_translatable_migration",
@@ -185,7 +190,7 @@ async def test_a_text_column_turning_translatable_keeps_its_values_as_the_fallba
         assert [type(op) for op in upgrade] == [ConvertToTranslatableOperation]
         assert [type(op) for op in downgrade] == [ConvertFromTranslatableOperation]
         assert (
-            "op.convert_to_translatable('test_translatable_migration', 'name', fallback_locale='en', "
+            f"op.convert_to_translatable('test_translatable_migration', 'name', fallback_locale='{locale}', "
             "existing_type=sa.VARCHAR(length=40))"
         ) in render_python_code(scripts[0].upgrade_ops)
 
@@ -193,7 +198,7 @@ async def test_a_text_column_turning_translatable_keeps_its_values_as_the_fallba
 
         rows = await database.fetch_all("SELECT id, name FROM test_translatable_migration ORDER BY id")
 
-        assert [tuple(row) for row in rows] == [(1, {"en": "Chair"}), (2, None)]
+        assert [tuple(row) for row in rows] == [(1, {locale: "Chair"}), (2, None)]
 
         async with database.connection() as connection:
             assert (await connection.run_sync(_diff, translatable)).upgrade_ops.is_empty()

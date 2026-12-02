@@ -156,9 +156,9 @@ class Translatable(TypeDecorator[Any]):
     locale, ``NULL`` for a document holding several others: the document
     itself never leaves the database. Compared or ordered, it is that same text.
 
-    Written, a text sets the current locale and leaves the others alone. The
-    fallback locale receives it too while it has nothing, so every locale
-    reads something. Writing the text a locale already reads changes nothing:
+    Written, a text sets the current locale and leaves the others alone: a
+    locale without its own text reads one of the others, the document holds
+    the translations only. Writing the text a locale already reads changes nothing:
     saving a record read through the fallback does not turn that fallback into
     a translation of its own. ``None`` removes the current locale, and a column
     left with none is ``NULL``. A ``dict`` of locales sets each of them the
@@ -186,23 +186,18 @@ class Translatable(TypeDecorator[Any]):
         if isinstance(value, TranslatableString):
             return {"replace": True, "set": translations_of(value)}
 
-        fallback = _fallback_locale()
-
         if isinstance(value, dict):
             _check_locales(value)
-            texts = {locale: None if text is None else str(text) for locale, text in value.items()}
-            first = next((text for text in texts.values() if text is not None), None)
 
-            return {"missing": {fallback: first}, "set": texts}
+            return {"set": {locale: None if text is None else str(text) for locale, text in value.items()}}
 
         locale = _current_locale()
         text = None if value is None else str(value)
         _check_locales([locale])
 
         return {
-            "read": [locale, language_of(locale), fallback, text],
+            "read": [locale, language_of(locale), _fallback_locale(), text],
             "available": available_locales(),
-            "missing": {fallback: text},
             "set": {locale: text},
         }
 
@@ -218,7 +213,7 @@ class Translatable(TypeDecorator[Any]):
 
 
 def translations_of(message: TranslatableString) -> dict[str, str]:
-    """The text of a message in every available locale it is translated in, the fallback and source ones always."""
+    """The text of a message in every available locale it is translated in, the source one always."""
     from fastedgy import context
     from fastedgy.config import BaseSettings
     from fastedgy.dependencies import get_service, has_service
@@ -229,7 +224,7 @@ def translations_of(message: TranslatableString) -> dict[str, str]:
         return {fallback: message.render()}
 
     settings = get_service(BaseSettings)
-    kept = {fallback, settings.source_locale or fallback}
+    kept = settings.source_locale or fallback
     source = message.message
 
     try:
@@ -242,7 +237,7 @@ def translations_of(message: TranslatableString) -> dict[str, str]:
         with context.locale(locale):
             text = message.render()
 
-        if text != source or locale in kept:
+        if text != source or locale == kept:
             translations[locale] = text
 
     return translations
@@ -277,10 +272,7 @@ def _compile_translatable_write(element: _TranslatableWrite, compiler: SQLCompil
     available = _available_text_sql(current, "jsonb_array_elements_text(_t.p -> 'available')")
     read = f"coalesce({reads}, {available}, {SOLE_TEXT_SQL.format(document=current)})"
     kept = f"CASE WHEN _t.p ? 'replace' THEN '{{}}'::jsonb ELSE coalesce({current}, '{{}}'::jsonb) END"
-    merged = (
-        f"nullif(jsonb_strip_nulls(coalesce(_t.p -> 'missing', '{{}}'::jsonb) || {kept} "
-        f"|| coalesce(_t.p -> 'set', '{{}}'::jsonb)), '{{}}'::jsonb)"
-    )
+    merged = f"nullif(jsonb_strip_nulls({kept} || coalesce(_t.p -> 'set', '{{}}'::jsonb)), '{{}}'::jsonb)"
     unchanged = f"_t.p ? 'read' AND {read} IS NOT DISTINCT FROM (_t.p -> 'read' ->> 3)"
 
     return f"(SELECT CASE WHEN {unchanged} THEN {current} ELSE {merged} END FROM (SELECT {payload} AS p) AS _t)"
@@ -303,7 +295,7 @@ TranslationLocale = Annotated[str, _AvailableLocale()]
 """A locale keying the translations of a field: an available one."""
 
 
-def _validate_translations(nullable: bool) -> Callable[[Any, ValidatorFunctionWrapHandler], Any]:
+def _validate_translations() -> Callable[[Any, ValidatorFunctionWrapHandler], Any]:
     def validate(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
         # A message to translate reaches the column as it is, to be written in every locale.
         if isinstance(value, TranslatableString):
@@ -313,10 +305,6 @@ def _validate_translations(nullable: bool) -> Callable[[Any, ValidatorFunctionWr
             return handler(value)
 
         _check_locales(value)
-        fallback = _fallback_locale()
-
-        if not nullable and fallback in value and value[fallback] is None:
-            raise ValueError(f"The text of the fallback locale {fallback} is required")
 
         return {locale: None if text is None else handler(text) for locale, text in value.items()}
 
@@ -328,8 +316,8 @@ def _bounds_text(metadata: Any) -> bool:
 
 
 def _written_text(document: dict[str, Any]) -> Any:
-    """What the current locale reads in the translations just written: theirs, its language's, the fallback's, which a
-    write naming none fills from its first text."""
+    """What the current locale reads in the translations just written: theirs, its language's, the fallback's, else
+    their first text."""
     for locale in (_current_locale(), _current_language(), _fallback_locale()):
         if document.get(locale) is not None:
             return document[locale]
@@ -375,7 +363,7 @@ class TranslatableOptions(FieldFactory):
         ]
         translations = dict[TranslationLocale, text | None]
         validator = WrapValidator(
-            _validate_translations(bool(kwargs.get("null"))),
+            _validate_translations(),
             json_schema_input_type=text | translations,
         )
 
@@ -410,7 +398,7 @@ class TranslatableOptions(FieldFactory):
         phase = CURRENT_PHASE.get()
 
         # A record built by a caller is one to create: a required field takes a
-        # text in one locale at least, where an update may clear any but the fallback.
+        # text in one locale at least, where an update may clear any locale but not all.
         if (
             phase == "init"
             and is_translatable(field_obj)

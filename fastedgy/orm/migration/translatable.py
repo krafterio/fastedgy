@@ -247,15 +247,19 @@ def _conversion(op: AlterColumnOp) -> MigrateOperation | None:
     The document a translatable column holds is no text PostgreSQL casts on its
     own: the type change needs to say what becomes of each value.
     """
+    from fastedgy.config import BaseSettings
     from fastedgy.context import get_fallback_locale
+    from fastedgy.dependencies import get_service
 
+    # The texts a column holds are written in the language of the source, when the project names one.
+    locale = get_service(BaseSettings).source_locale or get_fallback_locale()
     new, old = op.modify_type, op.existing_type
 
     if _is_translatable(new) and isinstance(old, sa.String):
-        return ConvertToTranslatableOperation(op.table_name, op.column_name, get_fallback_locale(), old, op.schema)
+        return ConvertToTranslatableOperation(op.table_name, op.column_name, locale, old, op.schema)
 
     if isinstance(new, sa.String) and (_is_translatable(old) or isinstance(old, sa.JSON)):
-        return ConvertFromTranslatableOperation(op.table_name, op.column_name, get_fallback_locale(), new, op.schema)
+        return ConvertFromTranslatableOperation(op.table_name, op.column_name, locale, new, op.schema)
 
     return None
 

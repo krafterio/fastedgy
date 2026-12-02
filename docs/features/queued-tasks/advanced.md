@@ -70,8 +70,7 @@ A task is stored as the module and the name of its function, and the worker impo
 
 ```python
 # services/reports.py
-async def build_report(report_id: int, encrypt: bool) -> dict:
-    ...
+async def build_report(report_id: int, encrypt: bool) -> dict: ...
 
 
 @router.post("/reports/{report_id}/build")

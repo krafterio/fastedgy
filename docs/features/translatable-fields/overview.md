@@ -16,7 +16,7 @@ class Product(BaseModel):
 - **No translation tables**: no `product_translation` model, no join, no per-locale columns. A record stays one row.
 - **Transparent**: the field is still a `str` for Python, Pydantic and OpenAPI. Routes, filters, ordering and exports need no change.
 - **Resolved in SQL**: a read selects only the text of the current locale. The full document of translations never leaves the database.
-- **Always something to read**: a locale without a translation reads the fallback locale's.
+- **Always something to read**: a locale without a translation reads the fallback locale's, else the first locale the record holds. Only the translations are stored.
 
 ## Key features
 

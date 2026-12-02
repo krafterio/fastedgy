@@ -53,11 +53,12 @@ async def test_a_creation_stores_the_text_under_its_locale(setup_db: FastEdgy) -
     assert course.title == "Chair"
 
 
-async def test_a_creation_in_another_locale_fills_the_fallback_too(setup_db: FastEdgy) -> None:
+async def test_a_creation_in_another_locale_stores_that_locale_only(setup_db: FastEdgy) -> None:
     with context.locale("fr"):
         course = await _create("Chaise")
 
-    assert await read_translations(course, "title") == {"en": "Chaise", "fr": "Chaise"}
+    assert await read_translations(course, "title") == {"fr": "Chaise"}
+    assert (await _get(course)).title == "Chaise"
 
 
 async def test_a_read_answers_the_locale_then_the_fallback(setup_db: FastEdgy) -> None:
@@ -139,7 +140,7 @@ async def test_a_message_to_translate_writes_every_locale_it_is_translated_in(
 async def test_translations_keyed_by_locale_set_each_of_them(setup_db: FastEdgy) -> None:
     course = await _create({"fr": "Chaise", "de": "Stuhl"})
 
-    assert await read_translations(course, "title") == {"en": "Chaise", "fr": "Chaise", "de": "Stuhl"}
+    assert await read_translations(course, "title") == {"fr": "Chaise", "de": "Stuhl"}
     assert course.title == "Chaise"
 
     await course.update(title={"en": "Chair", "de": None})
@@ -169,8 +170,7 @@ async def test_each_translation_is_validated_as_the_text_it_is(setup_db: FastEdg
     with pytest.raises(ValidationError, match="at most 40 characters"):
         Course(code="C1", title={"fr": "x" * 41})
 
-    with pytest.raises(ValidationError, match="fallback locale en is required"):
-        Course(code="C1", title={"en": None, "fr": "Chaise"})
+    assert Course(code="C1", title={"en": None, "fr": "Chaise"}).title == {"en": None, "fr": "Chaise"}
 
     assert Course(code="C1", title={"en": "a", "fr": "b", "de": "c"}).title == {"en": "a", "fr": "b", "de": "c"}
     assert Course(code="C1", title="Chair", summary={"en": None}).summary == {"en": None}
@@ -186,12 +186,12 @@ async def test_a_required_field_is_created_with_one_text_at_least(
     assert Course(code="C1", title="Chair", summary={}).summary == {}
 
 
-async def test_an_update_clears_any_locale_of_a_required_field_but_the_fallback(setup_db: FastEdgy) -> None:
+async def test_an_update_clears_any_locale_of_a_required_field_but_not_all(setup_db: FastEdgy) -> None:
     course = await _create({"en": "Chair", "de": "Stuhl"})
 
-    await course.update(title={"de": None})
+    await course.update(title={"en": None})
 
-    assert await read_translations(course, "title") == {"en": "Chair"}
+    assert await read_translations(course, "title") == {"de": "Stuhl"}
 
 
 def test_a_translatable_field_is_neither_unique_nor_a_primary_key() -> None:
@@ -218,7 +218,7 @@ async def test_every_write_path_merges_into_the_document(setup_db: FastEdgy) -> 
 
     assert await read_translations(first, "title") == {"en": "Chair", "fr": "Chaise"}
     assert await read_translations(second, "title") == {"en": "Table", "fr": "Table basse"}
-    assert await read_translations(await Course.query.get(code="C"), "title") == {"en": "Lampe", "fr": "Lampe"}
+    assert await read_translations(await Course.query.get(code="C"), "title") == {"fr": "Lampe"}
 
 
 async def test_a_field_without_the_option_keeps_its_text_column(setup_db: FastEdgy) -> None:

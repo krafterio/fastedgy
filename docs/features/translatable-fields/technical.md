@@ -45,8 +45,8 @@ The value bound for the column is a payload:
 
 | Value | Payload |
 |-------|---------|
-| `str` or `None` | `{"read": [locale, language, fallback, text], "available": [locale, ...], "missing": {fallback: text}, "set": {locale: text}}` |
-| `dict` | `{"missing": {fallback: first text}, "set": {locale: text, ...}}` |
+| `str` or `None` | `{"read": [locale, language, fallback, text], "available": [locale, ...], "set": {locale: text}}` |
+| `dict` | `{"set": {locale: text, ...}}` |
 | `TranslatableString` | `{"replace": true, "set": {locale: translation, ...}}` |
 
 The locales of a `str` or a `dict` must be available ones: the bind raises a `ValueError` otherwise, the last check of a write that skipped validation (`update()`, `QuerySet.update()`).
@@ -64,7 +64,6 @@ SET name = (
          IS NOT DISTINCT FROM (_t.p -> 'read' ->> 3)
     THEN name
     ELSE nullif(jsonb_strip_nulls(
-      coalesce(_t.p -> 'missing', '{}') ||
       CASE WHEN _t.p ? 'replace' THEN '{}' ELSE coalesce(name, '{}') END ||
       coalesce(_t.p -> 'set', '{}')
     ), '{}')
@@ -73,7 +72,6 @@ SET name = (
 )
 ```
 
-- `missing` comes first in the merge: it fills the fallback locale only when the document has none.
 - `read` skips the write when the text equals what the locale reads already. Edgy saves every loaded field, so without it a record read through the fallback would store the fallback as a translation on its next save.
 - A locale set to `null` is dropped by `jsonb_strip_nulls`, and an empty document becomes `NULL`.
 
@@ -85,7 +83,7 @@ The update reaches the row's document by the name of its column, which `Translat
 
 ## Full-text search
 
-`build_tsvector_expression` reads a translatable source with the chain of a read in the locale of the vector, its locales as literals: `coalesce(col ->> 'fr', col ->> 'en', col ->> 'de', <the text of its only locale>)`, the available locales following the fallback. The save signal recomputes the vector of every available locale in one `UPDATE`, skipped when no vector changes: a write in one locale may fill the fallback, and every locale without a text of its own reads it.
+`build_tsvector_expression` reads a translatable source with the chain of a read in the locale of the vector, its locales as literals: `coalesce(col ->> 'fr', col ->> 'en', col ->> 'de', <the text of its only locale>)`, the available locales following the fallback. The save signal recomputes the vector of every available locale in one `UPDATE`, skipped when no vector changes: every locale without a text of its own reads the chain above.
 
 ## Migrations
 
@@ -96,7 +94,7 @@ The update reaches the row's document by the name of its column, which `Translat
 | `VARCHAR`, `TEXT` | `Translatable` | `convert_to_translatable` | `CASE WHEN col IS NULL THEN NULL ELSE jsonb_build_object('en', col) END` |
 | `Translatable`, `JSONB` | `VARCHAR`, `TEXT` | `convert_from_translatable` | `col ->> 'en'` |
 
-Alembic renders no `postgresql_using`, hence the operations of their own. The fallback locale is the one configured when the migration is generated. The rest of an `alter_column` (nullability, default, comment) stays in place after the conversion. A `Translatable` column compiles to `JSONB`, so a schema in line with the models produces no migration.
+Alembic renders no `postgresql_using`, hence the operations of their own. The locale is the source locale configured when the migration is generated, else the fallback locale. The rest of an `alter_column` (nullability, default, comment) stays in place after the conversion. A `Translatable` column compiles to `JSONB`, so a schema in line with the models produces no migration.
 
 `fill_translatable_fallback(table, column, fallback_locale, from_locale)` is written by hand, the fallback being a setting:
 

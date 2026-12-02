@@ -68,7 +68,23 @@ def _to_many_of(model_cls: Any, field_name: str) -> tuple[Any, str, str | None, 
         return through, field.from_foreign_key, field.to_foreign_key, target
 
     if isinstance(field, RelatedField):
-        return field.related_from, field.foreign_key_name, None, field.related_from
+        from fastedgy.orm.readable import relation_target
+
+        target = relation_target(field)
+
+        if target is field.related_from:
+            return field.related_from, field.foreign_key_name, None, field.related_from
+
+        # The reverse side of a many-to-many: the link table holds the key of the
+        # owner and the key of the target, which is the model the selection names.
+        key = field.foreign_key_name
+        pairs = getattr(field.related_from.meta, "multi_related", None) or ()
+        other = next((second if first == key else first for first, second in pairs if key in (first, second)), None)
+
+        if other is None or target is None:
+            return None
+
+        return field.related_from, key, other, target
 
     return None
 
@@ -388,10 +404,7 @@ async def read_rows(
     expression, tables = await query.as_select_with_tables()
     rows = await get_service(Registry).database.fetch_all(expression)
     reads = [_read_level(row._mapping, query.model_class, map_fields, "", tables) or {} for row in rows]
-
-    for field_name, value in map_fields.items():
-        if isinstance(value, list):
-            await _attach_to_many(query.model_class, reads, field_name, value[0])
+    await _attach_relations(query.model_class, reads, map_fields)
 
     await confine_reads(query.model_class, reads, map_fields)
 
@@ -403,6 +416,20 @@ async def read_rows(
     )
 
     return reads, seen
+
+
+async def _attach_relations(model_cls: Any, reads: list[dict[str, Any]], map_fields: dict[str, Any]) -> None:
+    """Attach the to-many relations of a level, and those of the to-one relations
+    it reaches, each read once for everything the page holds of it."""
+    for name, value in map_fields.items():
+        if isinstance(value, list):
+            await _attach_to_many(model_cls, reads, name, value[0])
+        elif isinstance(value, dict):
+            target = getattr(_real_model_cls(model_cls).meta.fields.get(name), "target", None)
+            nested = [read[name] for read in reads if isinstance(read.get(name), dict)]
+
+            if target is not None and nested:
+                await _attach_relations(target, nested, value)
 
 
 async def _attach_to_many(
@@ -417,6 +444,7 @@ async def _attach_to_many(
     from fastedgy.orm import Registry
     from fastedgy.orm.field_selector import (
         _inject_relation_default_order,
+        _reads_back,
         _relation_order_fields,
         _target_default_order,
         apply_field_map_optimizations,
@@ -435,7 +463,9 @@ async def _attach_to_many(
     for read in reads:
         read[field_name] = []
 
-    if not owned or owner_column is None:
+    # A relation declared without its reverse side is answered empty, as the
+    # model path answers it (`field_selector._reads_back`).
+    if not owned or owner_column is None or not _reads_back(model_cls, field_name):
         return
 
     order_by = _target_default_order(target)
@@ -481,6 +511,5 @@ async def _attach_to_many(
     # page holds of it.
     gathered = [share for held in shares.values() for share in held]
 
-    for name, value in sub_map.items():
-        if isinstance(value, list) and gathered:
-            await _attach_to_many(target, gathered, name, value[0])
+    if gathered:
+        await _attach_relations(target, gathered, sub_map)

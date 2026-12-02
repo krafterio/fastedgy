@@ -89,3 +89,20 @@ def test_is_exposed_relation_field_classification(setup_openapi_app: FastEdgy) -
     assert "+" not in Workspace.model_fields
     assert is_exposed_relation_field(Product.model_fields["tags"]) is True
     assert is_exposed_relation_field(Product.model_fields["name"]) is False
+
+
+async def test_an_auto_generated_reverse_relation_is_never_read(auth_http, setup_db) -> None:
+    """Edgy names the reverse side of a foreign key without ``related_name``
+    itself: an ORM internal, kept off the schemas, and not readable either, not
+    even by an explicit path in the selection."""
+    category = await Category.query.create(name="Books")
+    parent = await Folder.query.create(name="Root", category=category)
+    await Folder.query.create(name="Child", parent=parent, category=category)
+
+    for fields in ("name,folders_set", "name,folders_set.name", "name,parent.folders_set.name"):
+        response = await auth_http.get("/api/test_folders", headers={"X-Fields": fields})
+
+        assert response.status_code == 200, response.text
+        for item in response.json()["items"]:
+            assert "folders_set" not in item
+            assert "folders_set" not in (item.get("parent") or {})

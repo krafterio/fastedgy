@@ -91,7 +91,7 @@ def parse_field_selector_input(
                 if current and (current_model or generic_tail):
                     field = current_model.meta.fields.get(field_name) if current_model else None
 
-                    if _is_hidden_hop(field):
+                    if _is_hidden_hop(field) or (field is not None and _is_unexposed_relation(field)):
                         current = None
                         break
 
@@ -785,7 +785,11 @@ def _is_selectable_leaf(field: Any) -> bool:
     even by an explicit path. Relations are unaffected: they are dict/list
     entries in the selector, never a scalar leaf, and their sub-fields are
     filtered recursively."""
-    return not getattr(field, "exclude", False) and not getattr(field, "secret", False)
+    return (
+        not getattr(field, "exclude", False)
+        and not getattr(field, "secret", False)
+        and not _is_unexposed_relation(field)
+    )
 
 
 def _dump_selected(item: Model, fields_map: dict[str, Any]) -> dict:
@@ -890,6 +894,15 @@ def _get_loaded_relation(data_obj: Model, field_name: str) -> Any:
         MODEL_GETATTR_BEHAVIOR.reset(token)
 
 
+def _is_unexposed_relation(field: Any) -> bool:
+    """A reverse relation Edgy named itself (``<model>s_set``) or that has no
+    reverse name (``+``): an ORM internal kept off the API, never selected, not
+    even by an explicit path."""
+    from fastedgy.api_route_model.action.relations import is_exposed_relation_field, is_relation_field
+
+    return is_relation_field(field) and not is_exposed_relation_field(field)
+
+
 def _add_field_selector(fields: dict[str, Any], field: BaseFieldType | None, force: bool = False):
     """
     Add a field to the selector dict with appropriate structure.
@@ -899,6 +912,9 @@ def _add_field_selector(fields: dict[str, Any], field: BaseFieldType | None, for
         field: Field to add
         force: Force adding even if excluded
     """
+    if field and _is_unexposed_relation(field):
+        return
+
     if field and (not field.exclude or force):
         if getattr(field, "is_m2m", False) or hasattr(field, "related_from"):
             field_val = [{"id": True}]

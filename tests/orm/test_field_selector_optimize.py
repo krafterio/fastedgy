@@ -591,3 +591,17 @@ async def test_the_reverse_side_of_a_many_to_many_reads_the_records_it_names(set
     dump = await filter_selected_fields(item, "name,fso_products.name")
 
     assert dump["fso_products"] == [{"id": product.id, "name": "Hammer"}]
+
+
+async def test_a_relation_without_reverse_side_is_answered_empty_from_its_rows(setup_db: FastEdgy) -> None:
+    """The rows answer it as the models do: a relation declared without its
+    reverse side is not read."""
+    from fastedgy.orm.row_selector import read_rows
+    from fastedgy.test.models.fs_optimize import FsoKit
+
+    kit = await FsoKit.query.create(name="Starter")
+    await kit.tags.add(await FsoTag.query.create(name="promo"))
+
+    reads, _ = await read_rows(FsoKit.query.all(), {"id": True, "name": True, "tags": [{"id": True, "name": True}]})
+
+    assert reads[0]["tags"] == []

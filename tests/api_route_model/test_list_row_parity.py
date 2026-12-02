@@ -128,3 +128,34 @@ async def test_a_record_answers_the_same_from_its_row(auth_http: httpx.AsyncClie
     from_rows, from_models = await _both_ways(auth_http, f"/api/test_products/{created['id']}", fields, Product)
 
     assert from_rows == from_models
+
+
+async def test_a_many_to_many_under_a_foreign_key_answers_the_same_from_its_rows(
+    auth_http: httpx.AsyncClient,
+) -> None:
+    from fastedgy.test.models.comment import Comment
+
+    tags = [await make_tag(auth_http, name) for name in ("beta", "alpha")]
+    product = await make_product(auth_http, name="Laptop", tags=[tag["id"] for tag in tags])
+    await Comment.query.create(content="Great", product=product["id"])
+
+    from_rows, from_models = await _both_ways(
+        auth_http, "/api/test_comments", "content,product.name,product.tags.name", Comment
+    )
+
+    assert from_rows == from_models
+    assert sorted(tag["name"] for tag in from_rows["items"][0]["product"]["tags"]) == ["alpha", "beta"]
+
+
+async def test_the_reverse_side_of_a_many_to_many_answers_the_same_from_its_rows(
+    auth_http: httpx.AsyncClient,
+) -> None:
+    from fastedgy.test.models.tag import Tag
+
+    tag = await make_tag(auth_http, "alpha")
+    await make_product(auth_http, name="Laptop", tags=[tag["id"]])
+
+    from_rows, from_models = await _both_ways(auth_http, "/api/test_tags", "name,products.name", Tag)
+
+    assert from_rows == from_models
+    assert [product["name"] for product in from_rows["items"][0]["products"]] == ["Laptop"]

@@ -82,6 +82,18 @@ async def test_a_file_another_model_holds_stays_until_it_lets_go(auth_http: http
     assert _kept(shared) == (False, False)
 
 
+async def test_a_file_an_attachment_holds_stays_when_another_record_lets_it_go(auth_http: httpx.AsyncClient) -> None:
+    from fastedgy.test.models.attachment import Attachment
+
+    product_id, shared = await _product_with_image(auth_http)
+    await Attachment.query.create(name="photo", extension="png", type="file", storage_path=shared)
+
+    await _uploaded(auth_http, product_id)
+    await run_queued_tasks()
+
+    assert _kept(shared)[0] is True
+
+
 async def test_a_deleted_record_takes_its_files_with_it(auth_http: httpx.AsyncClient) -> None:
     deleted, by_route = await _product_with_image(auth_http)
     queried, by_query = await _product_with_image(auth_http)

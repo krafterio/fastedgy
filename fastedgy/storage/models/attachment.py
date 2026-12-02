@@ -75,7 +75,7 @@ class AttachmentMixin(BaseModel):
     )
 
     # Storage
-    storage_path: str | None = fields.CharField(
+    storage_path: str | None = fields.FileField(
         max_length=1024,
         null=True,
         exclude=True,

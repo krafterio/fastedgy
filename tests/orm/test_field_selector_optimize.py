@@ -558,3 +558,36 @@ async def test_a_batch_longer_than_a_chunk_reads_its_to_many_in_chunks(setup_db:
         "More 2": [],
         "More 3": ["promo"],
     }
+
+
+async def test_a_relation_without_reverse_side_is_answered_empty(setup_db: FastEdgy) -> None:
+    """Edgy prefetches a to-many by joining each row back to the record it
+    serves: a many-to-many declared with `related_name=False` has no way back,
+    and Edgy raised on it. It is answered empty, not read row by row.
+    """
+    from fastedgy.test.models.fs_optimize import FsoKit
+
+    kit = await FsoKit.query.create(name="Starter")
+    await kit.tags.add(await FsoTag.query.create(name="promo"))
+
+    query = optimize_query_filter_fields(FsoKit.query.all(), "name,tags.name")
+    item = await query.filter(id=kit.id).get()
+    dump = await filter_selected_fields(item, "name,tags.name")
+
+    assert dump["tags"] == []
+
+
+async def test_the_reverse_side_of_a_many_to_many_reads_the_records_it_names(setup_db: FastEdgy) -> None:
+    """The reverse side of a many-to-many hangs off its link table: read from
+    there, the selection named fields of the records the link table does not
+    carry, and Edgy refused the query.
+    """
+    product = await _create_product_graph()
+    tag = await FsoTag.query.create(name="promo")
+    await product.tags.add(tag)
+
+    query = optimize_query_filter_fields(FsoTag.query.all(), "name,fso_products.name")
+    item = await query.filter(id=tag.id).get()
+    dump = await filter_selected_fields(item, "name,fso_products.name")
+
+    assert dump["fso_products"] == [{"id": product.id, "name": "Hammer"}]

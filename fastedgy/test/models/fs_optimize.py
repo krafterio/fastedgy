@@ -106,3 +106,11 @@ class FsoReview(BaseModel):
 
     class Meta(BaseModel.Meta):
         tablename = "test_fso_reviews"
+
+
+class FsoKit(BaseModel):
+    name = fields.CharField(max_length=200)
+    tags = fields.ManyToMany(FsoTag, related_name=False, through_tablename="test_fso_kit_tags")
+
+    class Meta(BaseModel.Meta):
+        tablename = "test_fso_kits"

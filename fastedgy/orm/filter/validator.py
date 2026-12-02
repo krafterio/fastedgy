@@ -116,6 +116,7 @@ def _check_depth(field_path: str, crossed: int) -> None:
 def _crosses_unnamed_relation(model_cls: type[Model], field_path: str) -> bool:
     """Whether the path crosses a reverse relation Edgy named itself, one no ``related_name`` declares."""
     from fastedgy.api_route_model.action.relations import is_exposed_relation_field, is_relation_field
+    from fastedgy.orm.readable import relation_target
 
     current_cls = model_cls
 
@@ -128,7 +129,7 @@ def _crosses_unnamed_relation(model_cls: type[Model], field_path: str) -> bool:
         if is_relation_field(field_info) and not is_exposed_relation_field(field_info):
             return True
 
-        current_cls = getattr(field_info, "target", None) or getattr(field_info, "related_from", None)
+        current_cls = relation_target(field_info)
 
     return False
 
@@ -190,6 +191,8 @@ def resolve_relation_target(model_cls: type[Model], field_path: str) -> type[Mod
     A generic foreign key is not one: it points at any model, so it names no
     single one to resolve a sub-filter against. Its reverse side does.
     """
+    from fastedgy.orm.readable import relation_target
+
     current_cls = model_cls
 
     for part in field_path.split("."):
@@ -198,12 +201,10 @@ def resolve_relation_target(model_cls: type[Model], field_path: str) -> type[Mod
         if field_info is None or getattr(field_info, "is_generic_foreign_key", False):
             return None
 
-        if hasattr(field_info, "target"):
-            current_cls = field_info.target
-        elif hasattr(field_info, "related_from"):
-            current_cls = field_info.related_from
-        else:
+        if not hasattr(field_info, "target") and not hasattr(field_info, "related_from"):
             return None
+
+        current_cls = relation_target(field_info)
 
     return current_cls
 

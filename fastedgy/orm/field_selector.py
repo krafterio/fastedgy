@@ -9,7 +9,7 @@ from fastedgy.orm.fields import BaseFieldType
 from fastedgy.orm.order_by import OrderByList
 from fastedgy.orm.prefetch import Prefetch
 from fastedgy.orm.query import QuerySet
-from fastedgy.orm.readable import confine_reads
+from fastedgy.orm.readable import confine_reads, relation_target
 from fastedgy.orm.utils import extract_field_names, find_primary_key_field
 
 FIELD_SELECTOR_MAX_DEPTH = 8
@@ -111,11 +111,8 @@ def parse_field_selector_input(
                         # against a single model, accept them as-is.
                         current_model = None
                         generic_tail = True
-                    elif field and hasattr(field, "target"):
-                        current_model = field.target
-                        generic_tail = False
-                    elif field and hasattr(field, "related_from"):
-                        current_model = field.related_from
+                    elif field and (hasattr(field, "target") or hasattr(field, "related_from")):
+                        current_model = relation_target(field)
                         generic_tail = False
                     else:
                         current_model = None
@@ -315,17 +312,30 @@ def _to_many_prefetch(model_cls: type[BaseModelType], field_name: str, fields_ma
     back: set[str] = set()
 
     # What Edgy itself prefetches: a many-to-many, or the reverse side of a
-    # foreign key. A generic inverse relation is resolved by a reader of its own.
-    if getattr(field, "is_m2m", False):
-        target = getattr(field, "target", None)
-    elif isinstance(field, RelatedField):
-        target = field.related_from
-        back = {field.foreign_key_name}
-    else:
+    # foreign key or of a many-to-many. A generic inverse relation is resolved
+    # by a reader of its own.
+    if not getattr(field, "is_m2m", False) and not isinstance(field, RelatedField):
         return None
+
+    # Edgy joins each related row back to the record it serves, to file it
+    # under that record's key: a relation declared without its reverse side
+    # has no way back, and is not read (see `_reads_back`).
+    crawl = crawl_relationship(model_cls, field_name, traverse_last=True)
+    reverse_path = crawl.reverse_path
+
+    if reverse_path is False:
+        return None
+
+    # The rows read are those of the model at the end of the relation: the
+    # reverse side of a many-to-many hangs off its link table, which is not
+    # what the selection names.
+    target = crawl.model_class
 
     if target is None:
         return None
+
+    if isinstance(field, RelatedField) and field.related_from is target:
+        back = {field.foreign_key_name}
 
     order_by = _target_default_order(target)
     queryset = target.meta.managers["query_related"].get_queryset()
@@ -338,11 +348,12 @@ def _to_many_prefetch(model_cls: type[BaseModelType], field_name: str, fields_ma
             if nested is not None:
                 queryset = queryset.prefetch_related(nested)
 
-    # Edgy joins each related row back to the record it serves, to file it
-    # under that record's key: the key is all the join has to read.
-    reverse_path = crawl_relationship(model_cls, field_name, traverse_last=True).reverse_path
+    # The key of the record served is all the join back has to read. Through
+    # the reverse side of a many-to-many, Edgy lays the deferral on the records
+    # read instead: their join back keeps every column.
+    reverse_m2m = isinstance(field, RelatedField) and field.related_from is not target
 
-    if reverse_path:
+    if reverse_path and not reverse_m2m:
         pk = find_primary_key_field(model_cls)
         columns_map = model_cls.meta.field_to_column_names
         unread = [f"{reverse_path}__{name}" for name in model_cls.meta.fields if name != pk and columns_map.get(name)]
@@ -655,6 +666,9 @@ async def filter_fields(data: dict, data_obj: Model | None, fields: dict, target
                     target[field_name] = []
                     items = _get_loaded_relation(data_obj, _prefetch_attr(field_name))
 
+                    if items is None and not _reads_back(type(data_obj), field_name):
+                        items = []
+
                     if items is None:
                         order_by = _relation_default_order(data_obj, field_name, nested_obj)
                         queryset = nested_obj.limit(1000).all()
@@ -700,7 +714,7 @@ def _relation_default_order(data_obj: Model, field_name: str, nested_obj: Any) -
     target_model = None
 
     if field is not None:
-        target_model = getattr(field, "target", None) or getattr(field, "related_from", None)
+        target_model = relation_target(field)
 
     if target_model is None or not hasattr(target_model, "Meta"):
         order_by_input = getattr(getattr(nested_obj, "Meta", None), "default_order_by", None)
@@ -760,7 +774,7 @@ def _resolve_relation_path(model_cls: type[BaseModelType], path: str) -> type[Ba
 def _is_hidden_hop(field: Any) -> bool:
     from fastedgy.models.queued_task import BaseQueuedTask
 
-    target = getattr(field, "target", None) or getattr(field, "related_from", None)
+    target = relation_target(field)
 
     return isinstance(target, type) and issubclass(target, BaseQueuedTask)
 
@@ -848,6 +862,19 @@ async def _load_key_only_relation(obj: Any, selection: dict[str, Any]) -> None:
 
     if any(name == "+" or (not name.startswith("$") and name not in loaded) for name in selection):
         await obj.load()
+
+
+def _reads_back(model_cls: type, field_name: str) -> bool:
+    """Whether a to-many relation can be read for a batch of records.
+
+    Edgy reads one by joining each related row back to the record it serves. A
+    relation declared without its reverse side (`related_name=False`) has no way
+    back: Edgy refuses to prefetch it, and reading it row by row would be the
+    N+1 the prefetch is there to avoid. It is answered empty.
+    """
+    from edgy.core.db.relationships.utils import crawl_relationship
+
+    return crawl_relationship(_real_model_cls(model_cls), field_name, traverse_last=True).reverse_path is not False
 
 
 def _get_loaded_relation(data_obj: Model, field_name: str) -> Any:

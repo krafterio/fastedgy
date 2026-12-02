@@ -194,11 +194,30 @@ class Readable:
 
 def relation_target(field: Any) -> Any:
     """The model a relation reaches, or None for a column or a generic reference,
-    whose target loads through its own query already."""
+    whose target loads through its own query already.
+
+    The reverse side of a many-to-many hangs off its link table: the model it
+    reaches is the one at the other end of that table.
+    """
     if field is None or getattr(field, "is_generic_foreign_key", False):
         return None
 
-    return getattr(field, "target", None) or getattr(field, "related_from", None)
+    target = getattr(field, "target", None)
+
+    if target is not None:
+        return target
+
+    related_from = getattr(field, "related_from", None)
+    meta = getattr(related_from, "meta", None)
+    key = getattr(field, "foreign_key_name", None)
+
+    for first, second in getattr(meta, "multi_related", None) or ():
+        other = second if first == key else first if second == key else None
+
+        if other is not None and meta is not None:
+            return getattr(meta.fields.get(other), "target", related_from)
+
+    return related_from
 
 
 async def confine_reads(model_cls: Any, reads: list[dict[str, Any]], map_fields: dict[str, Any]) -> None:

@@ -179,10 +179,10 @@ def _is_valid_field_path(model_cls: type[Model], field_path: str) -> bool:
             if getattr(field, "is_fulltext_field", False):
                 return True
 
-            if hasattr(field, "target"):
-                current_cls = field.target
-            elif hasattr(field, "related_from"):
-                current_cls = field.related_from
+            if hasattr(field, "target") or hasattr(field, "related_from"):
+                from fastedgy.orm.readable import relation_target
+
+                current_cls = relation_target(field)
 
         return True
     except Exception:

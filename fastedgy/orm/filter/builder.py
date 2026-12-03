@@ -18,15 +18,16 @@ from sqlalchemy import (
     and_ as sa_and,
 )
 from sqlalchemy import (
-    cast as sa_cast,
-)
-from sqlalchemy import (
+    bindparam,
     exists,
     func,
     literal,
     literal_column,
     text,
     type_coerce,
+)
+from sqlalchemy import (
+    cast as sa_cast,
 )
 from sqlalchemy import (
     false as sa_false,
@@ -1028,14 +1029,10 @@ def _build_fulltext_search_expression(model_cls: type[Model], field_path: str, v
     if not parsed:
         return None
 
-    try:
-        return text(f"{column.qualified} @@ to_tsquery('{column.language}', unaccent(:search_value))").bindparams(
-            search_value=parsed
-        )
-    except Exception:
-        return text(f"{column.qualified} @@ to_tsquery('{column.language}', :search_value)").bindparams(
-            search_value=parsed
-        )
+    # Unique, so that each search rule of a condition keeps its own words.
+    return text(f"{column.qualified} @@ to_tsquery('{column.language}', unaccent(:search_value))").bindparams(
+        bindparam("search_value", parsed, unique=True)
+    )
 
 
 def fuzzy_vocabulary_sql(model_cls: type[Model], field_path: str = "search_value") -> str | None:
@@ -1097,16 +1094,17 @@ def _build_fulltext_fuzzy_expression(model_cls: type[Model], field_path: str, va
     if not pieces:
         return None
 
-    bind_params: dict[str, Any] = {"_original_search": "".join(piece.text for piece in pieces)}
+    # Unique, or a second fuzzy rule of the same condition overwrites the pieces of the first.
+    binds = [bindparam("_original_search", "".join(piece.text for piece in pieces), unique=True)]
     corrected = []
 
     for index, piece in enumerate(pieces):
         param_name = f"ft_{index}"
-        bind_params[param_name] = piece.text
+        binds.append(bindparam(param_name, piece.text, unique=True))
         corrected.append(fuzzy_correct_sql(f":{param_name}") if piece.correctable else f":{param_name}")
 
     if any(piece.correctable for piece in pieces):
-        bind_params["_fuzzy_vocabulary"] = vocabulary
+        binds.append(bindparam("_fuzzy_vocabulary", vocabulary, unique=True))
 
     combined_tsquery = " || ".join(corrected)
     sql_expr = (
@@ -1115,7 +1113,7 @@ def _build_fulltext_fuzzy_expression(model_cls: type[Model], field_path: str, va
         f"{column.qualified} @@ to_tsquery('{column.language}', unaccent({combined_tsquery})))"
     )
 
-    return text(sql_expr).bindparams(**bind_params)
+    return text(sql_expr).bindparams(*binds)
 
 
 def _collect_fulltext_search_rules(

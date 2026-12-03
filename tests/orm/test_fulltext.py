@@ -175,6 +175,18 @@ async def test_the_rank_reads_an_elided_search_of_several_rules_as_parameters(se
     assert [item.name for item in items] == ["Huile d'olive", "Olive tapenade"]
 
 
+async def test_each_search_rule_of_a_condition_keeps_its_own_words(setup_db: FastEdgy) -> None:
+    await create_product(name="Widget", description="", price="9.99")
+    await create_product(name="Gadget", description="", price="9.99")
+
+    for operator in ("search", "search_fuzzy"):
+        for words in (("widget", "gadget"), ("widget gadget", "widget")):
+            condition = ["|", ["search_value", operator, words[0]], ["search_value", operator, words[1]]]
+            items = await filter_query(Product.query.get_queryset(), json.dumps(condition)).order_by("name").all()
+
+            assert [item.name for item in items] == ["Gadget", "Widget"], (operator, words)
+
+
 def test_view_backed_models_are_left_alone() -> None:
     # A view computes its tsvector in its own SELECT, and PostgreSQL refuses to
     # update one that returns a window function. Both the reindex command and

@@ -30,6 +30,8 @@ async def test_get_pending_tasks_count_counts_only_enqueued(setup_db: FastEdgy) 
     assert done.id is not None
     done = await queue().get_task_by_id(done.id)
     assert done is not None
+    done.mark_as_doing()
+    await done.save()
     done.mark_as_done()
     await done.save()
 

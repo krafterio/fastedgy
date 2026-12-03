@@ -2,6 +2,7 @@
 # MIT License (see LICENSE file).
 
 import asyncio
+import json
 import logging
 import signal
 import socket
@@ -18,7 +19,7 @@ from fastedgy.queued_task.config import QueuedTaskConfig
 from fastedgy.queued_task.models.queued_task import QueuedTaskState
 from fastedgy.queued_task.scheduler.cron_scheduler import CronScheduler
 from fastedgy.queued_task.services.worker_pool import WorkerPool
-from fastedgy.queued_task.services.worker_process import STATUS_WORKER_DIED
+from fastedgy.queued_task.services.worker_process import STATUS_INTERRUPTED, STATUS_WORKER_DIED
 
 if TYPE_CHECKING:
     from fastedgy.models.queued_task import BaseQueuedTask as QueuedTask
@@ -391,15 +392,7 @@ class QueueWorkerManager:
         logger.info(f"Starting PostgreSQL notification listener on channel '{channel}'")
 
         def on_notify(connection, pid, ch, payload):
-            try:
-                # Schedule processing immediately outside of the LISTEN connection.
-                # Keep a strong ref until completion so the task (and the pooled
-                # connection it checks out) is never garbage-collected mid-flight.
-                proc_task = asyncio.create_task(self._process_pending_tasks())
-                self._notify_tasks.add(proc_task)
-                proc_task.add_done_callback(self._notify_tasks.discard)
-            except Exception as cb_err:
-                logger.error(f"Notification callback error: {cb_err}")
+            self._on_notification(payload)
 
         backoff = 1.0
         while not self.shutdown_event.is_set():
@@ -457,6 +450,29 @@ class QueueWorkerManager:
                         pg_conn.terminate()
                     except Exception:
                         pass
+
+    def _on_notification(self, payload: str) -> None:
+        try:
+            info = _notification(payload)
+
+            # A run stopped or cancelled from outside: the worker holding
+            # it, in this process or another one, cancels it.
+            if info.get("interrupt"):
+                task_id = info.get("task_id")
+
+                if isinstance(task_id, int) and self.worker_pool.interrupt(task_id):
+                    logger.info(f"Interrupting task {task_id}, {info.get('state')} while running")
+
+                return
+
+            # Schedule processing immediately outside of the LISTEN connection.
+            # Keep a strong ref until completion so the task (and the pooled
+            # connection it checks out) is never garbage-collected mid-flight.
+            proc_task = asyncio.create_task(self._process_pending_tasks())
+            self._notify_tasks.add(proc_task)
+            proc_task.add_done_callback(self._notify_tasks.discard)
+        except Exception as cb_err:
+            logger.error(f"Notification callback error: {cb_err}")
 
     async def _create_listen_connection(self) -> Any:
         """Open a dedicated raw asyncpg connection for LISTEN/NOTIFY.
@@ -998,12 +1014,12 @@ class QueueWorkerManager:
                 f"retry budget exhausted, failed: {ids}"
             )
 
-        # (3) 'enqueued' children of terminally-failed parents → cascade
+        # (3) 'enqueued' or 'waiting' children of terminally-failed parents → cascade
         orphan_sql = text(
             "SELECT c.id, p.id, p.state, p.name "
             "FROM queued_tasks c "
             "JOIN queued_tasks p ON p.id = c.parent_task "
-            "WHERE c.state = 'enqueued'::queuedtaskstate "
+            "WHERE c.state IN ('enqueued'::queuedtaskstate, 'waiting'::queuedtaskstate) "
             "  AND p.state IN ('failed'::queuedtaskstate, 'cancelled'::queuedtaskstate)"
         )
         orphans = await self.database.fetch_all(orphan_sql)
@@ -1176,7 +1192,7 @@ class QueueWorkerManager:
           subtree in an inconsistent half-failed state).
 
         The recursive CTE walks the subtree server-side; the UPDATE
-        targets only rows still in (enqueued, doing), so terminal
+        targets only rows still in (enqueued, waiting, doing), so terminal
         states set by another path (worker finalization, graceful
         shutdown) are preserved. A depth cap protects against accidental
         cycles.
@@ -1220,7 +1236,7 @@ class QueueWorkerManager:
             "    updated_at = NOW()\n"
             "FROM descendants d\n"
             "WHERE t.id = d.id\n"
-            "  AND t.state IN ('enqueued'::queuedtaskstate, 'doing'::queuedtaskstate)\n"
+            "  AND t.state IN ('enqueued'::queuedtaskstate, 'waiting'::queuedtaskstate, 'doing'::queuedtaskstate)\n"
             "RETURNING t.id"
         )
 
@@ -1277,7 +1293,10 @@ class QueueWorkerManager:
             CREATE OR REPLACE FUNCTION notify_new_queued_task()
             RETURNS TRIGGER AS $$
             BEGIN
-                -- Only notify for enqueued tasks
+                -- An enqueued task to claim, or a running one stopped or
+                -- cancelled from outside, whose worker interrupts it. A
+                -- shutdown stops its runs with resume_requested: nothing to
+                -- interrupt there.
                 IF NEW.state = 'enqueued' THEN
                     PERFORM pg_notify('{channel}',
                         json_build_object(
@@ -1286,6 +1305,17 @@ class QueueWorkerManager:
                             'module_name', NEW.module_name,
                             'function_name', NEW.function_name,
                             'created_at', NEW.created_at
+                        )::text
+                    );
+                ELSIF TG_OP = 'UPDATE'
+                    AND OLD.state = 'doing'
+                    AND NEW.state IN ('stopped', 'cancelled')
+                    AND NOT COALESCE(NEW.resume_requested, FALSE) THEN
+                    PERFORM pg_notify('{channel}',
+                        json_build_object(
+                            'task_id', NEW.id,
+                            'state', NEW.state,
+                            'interrupt', TRUE
                         )::text
                     );
                 END IF;
@@ -1338,6 +1368,8 @@ class QueueWorkerManager:
                     await self._requeue_after_worker_death(task.id, bool(result.get("started")))
                 else:
                     logger.info(f"Task {task.id} left to the shutdown path: its worker is gone")
+            elif result["status"] == STATUS_INTERRUPTED:
+                logger.info(f"Task {task.id} interrupted in worker {worker.worker_id}")
             elif result["status"] == "retry":
                 # Attempt handled, not failed: run_task already re-enqueued the
                 # task and logged the auto-retry warning with the backoff delay.
@@ -1690,3 +1722,13 @@ class QueueWorkerManager:
                 "total_workers": 0,
                 "servers_detail": [],
             }
+
+
+def _notification(payload: str) -> dict[str, Any]:
+    """The JSON object a NOTIFY of the queue carries, empty when it carries none."""
+    try:
+        info = json.loads(payload) if payload else {}
+    except ValueError:
+        return {}
+
+    return info if isinstance(info, dict) else {}

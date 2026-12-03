@@ -2,6 +2,9 @@
 # MIT License (see LICENSE file).
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
 
 from fastedgy.app import FastEdgy
 from fastedgy.queued_task.models.queued_task import QueuedTaskState
@@ -10,24 +13,28 @@ from fastedgy.test.models.queued_task import QueuedTask
 # --- state helpers ----------------------------------------------------------
 
 
-async def test_mark_as_done_sets_state_and_date(setup_db: FastEdgy) -> None:
+async def _saved(state: QueuedTaskState = QueuedTaskState.enqueued, **values: Any) -> QueuedTask:
+    task = QueuedTask(module_name="module", function_name="func", state=state, **values)
+    await task.save()
+
+    return task
+
+
+async def _moved(task: QueuedTask, state: QueuedTaskState) -> QueuedTask:
+    task.state = state
+    await task.save()
+    assert task.id is not None
+    reloaded = await QueuedTask.global_query.get(id=task.id)
+
+    return reloaded
+
+
+async def test_mark_as_helpers_set_the_state_alone(setup_db: FastEdgy) -> None:
     task = QueuedTask(module_name="module", function_name="func")
     task.mark_as_done()
 
     assert task.state == QueuedTaskState.done
-    assert task.date_done is not None
-    assert task.is_finished is True
-
-
-async def test_mark_as_doing_clears_terminal_dates(setup_db: FastEdgy) -> None:
-    task = QueuedTask(module_name="module", function_name="func")
-    task.mark_as_done()
-    task.mark_as_doing()
-
-    assert task.state == QueuedTaskState.doing
-    assert task.date_started is not None
-    assert task.date_done is None
-    assert task.is_active is True
+    assert "date_done" not in task.__dict__
 
 
 async def test_mark_as_failed_captures_exception(setup_db: FastEdgy) -> None:
@@ -40,29 +47,66 @@ async def test_mark_as_failed_captures_exception(setup_db: FastEdgy) -> None:
     assert task.can_be_restarted is True
 
 
-async def test_mark_as_cancelled_and_stopped(setup_db: FastEdgy) -> None:
-    cancelled = QueuedTask(module_name="module", function_name="func")
-    cancelled.mark_as_cancelled()
+async def test_a_run_dates_its_start_then_its_end(setup_db: FastEdgy) -> None:
+    doing = await _moved(await _saved(), QueuedTaskState.doing)
+    done = await _moved(doing, QueuedTaskState.done)
 
-    stopped = QueuedTask(module_name="module", function_name="func")
-    stopped.mark_as_stopped()
+    assert doing.date_started is not None
+    assert done.date_done is not None
+    assert done.date_ended == done.date_done
+    assert done.execution_time >= 0
 
-    assert cancelled.state == QueuedTaskState.cancelled
+
+async def test_stopping_and_cancelling_drop_the_resume_request(setup_db: FastEdgy) -> None:
+    stopped = await _moved(await _saved(QueuedTaskState.doing, resume_requested=True), QueuedTaskState.stopped)
+    cancelled = await _moved(await _saved(QueuedTaskState.doing, resume_requested=True), QueuedTaskState.cancelled)
+
+    assert stopped.date_stopped is not None
+    assert stopped.date_ended == stopped.date_stopped
+    assert stopped.resume_requested is False
     assert cancelled.date_cancelled is not None
-    assert stopped.state == QueuedTaskState.stopped
-    assert stopped.can_be_restarted is True
+    assert cancelled.resume_requested is False
 
 
-async def test_restart_resets_execution_fields(setup_db: FastEdgy) -> None:
-    task = QueuedTask(module_name="module", function_name="func")
-    task.retry_count = 3
-    task.mark_as_failed(exception_name="ValueError")
-    task.restart()
+async def test_enqueuing_a_stopped_task_resets_its_run(setup_db: FastEdgy) -> None:
+    task = await _saved(QueuedTaskState.doing, retry_count=3, claimed_by="server")
+    task = await _moved(task, QueuedTaskState.stopped)
+    task.exception_name = "ValueError"
+    task = await _moved(task, QueuedTaskState.enqueued)
 
     assert task.state == QueuedTaskState.enqueued
-    assert task.retry_count == 0
+    assert task.date_started is None
+    assert task.date_stopped is None
+    assert task.date_ended is None
     assert task.exception_name is None
-    assert task.date_failed is None
+    assert task.retry_count == 0
+    assert task.claimed_by is None
+
+
+async def test_resuming_a_paused_task_keeps_its_place(setup_db: FastEdgy) -> None:
+    task = await _saved()
+    enqueued_at = task.date_enqueued
+    task = await _moved(await _moved(task, QueuedTaskState.waiting), QueuedTaskState.enqueued)
+
+    assert task.date_enqueued == enqueued_at
+
+
+@pytest.mark.parametrize(
+    ("start", "target"),
+    [
+        (QueuedTaskState.done, QueuedTaskState.enqueued),
+        (QueuedTaskState.failed, QueuedTaskState.doing),
+        (QueuedTaskState.enqueued, QueuedTaskState.done),
+        (QueuedTaskState.waiting, QueuedTaskState.doing),
+    ],
+)
+async def test_a_change_of_state_out_of_the_life_of_a_task_is_refused(
+    setup_db: FastEdgy, start: QueuedTaskState, target: QueuedTaskState
+) -> None:
+    task = await _saved(start)
+
+    with pytest.raises(ValueError):
+        await _moved(task, target)
 
 
 async def test_can_be_cancelled_only_for_active_states(setup_db: FastEdgy) -> None:

@@ -16,6 +16,7 @@ from fastedgy.queued_task.services.worker_process import (
     ENV_WORKER_PROCESS,
     HEARTBEAT_INTERVAL,
     MSG_HEARTBEAT,
+    MSG_INTERRUPT,
     MSG_RESULT,
     MSG_RUN,
     MSG_STARTED,
@@ -45,6 +46,8 @@ class WorkerSlot:
         self.current_task: "QueuedTask | None" = None
         self.pending_sync_finished: asyncio.Event | None = None
         self.started = False
+        self.run_id: int | None = None
+        self.process: "WorkerProcess | None" = None
         self._pool = pool
         self._result: asyncio.Future[dict[str, Any]] | None = None
 
@@ -63,6 +66,8 @@ class WorkerSlot:
         run_id = self._pool.next_run_id()
         self._result = asyncio.get_running_loop().create_future()
         process.runs[run_id] = self
+        self.run_id = run_id
+        self.process = process
 
         try:
             if not process.send((MSG_RUN, run_id, task.id)):
@@ -79,6 +84,15 @@ class WorkerSlot:
             process.runs.pop(run_id, None)
             self._result = None
             self.current_task = None
+            self.run_id = None
+            self.process = None
+
+    def interrupt(self) -> bool:
+        """Ask the worker running this slot's task to cancel it."""
+        if self.process is None or self.run_id is None:
+            return False
+
+        return self.process.send((MSG_INTERRUPT, self.run_id))
 
     def on_started(self) -> None:
         self.started = True
@@ -237,6 +251,14 @@ class WorkerPool:
 
     def get_busy_workers(self) -> list[WorkerSlot]:
         return list(self.busy_workers.values())
+
+    def interrupt(self, task_id: int) -> bool:
+        """Cancel the run of a task, when one of this pool's workers holds it."""
+        for slot in self.busy_workers.values():
+            if slot.current_task is not None and slot.current_task.id == task_id:
+                return slot.interrupt()
+
+        return False
 
     def reap_wedged_workers(self) -> int:
         """Kill workers whose event loop stopped turning; the closed pipe then

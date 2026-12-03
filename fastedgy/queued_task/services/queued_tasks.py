@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -15,7 +16,6 @@ from typing import (
     cast,
 )
 
-from fastedgy import context
 from fastedgy import context as fastedgy_context
 from fastedgy.dependencies import Inject, get_service
 from fastedgy.lifecycle import AppLifecycle
@@ -482,20 +482,7 @@ class QueuedTasks:
         elif task.state == QueuedTaskState.doing:
             raise ValueError(f"Task {task_id} is currently running")
         elif task.state == QueuedTaskState.stopped:
-            # Just re-enqueue the existing task
             task.state = QueuedTaskState.enqueued
-            task.date_enqueued = datetime.now(context.get_timezone())
-            task.date_started = None
-            task.date_stopped = None
-            task.claimed_by = None
-            task.exception_name = None
-            task.exception_message = None
-            task.exception_info = None
-            # Manual retry grants a fresh auto-retry budget
-            task.retry_count = 0
-            # Cleared so a manually-retried deploy-stop is not re-enqueued a
-            # second time by the reaper's resume path
-            task.resume_requested = False
 
             # Isolated transaction with serialization-conflict retry
             from fastedgy.orm import with_transaction
@@ -503,30 +490,10 @@ class QueuedTasks:
             await with_transaction(task.save)
             return task
         else:
-            # Clone the task for done/failed/cancelled states
-            QueuedTask = cast(type["QueuedTask"], self.registry.get_model("QueuedTask"))
-            cloned_task = QueuedTask(
-                name=f"{task.name}_retry",
-                module_name=task.module_name,
-                function_name=task.function_name,
-                args=task.args,
-                kwargs=task.kwargs,
-                context=task.context.copy() if task.context else {},
-                parent_task=task.parent_task,
-                state=QueuedTaskState.enqueued,
-                date_enqueued=datetime.now(context.get_timezone()),
-                auto_remove=task.auto_remove,
-                # Keep the per-task budget; retry_count starts fresh (default 0)
-                max_retries=task.max_retries,
-                channel=task.channel,
-                priority=task.priority,
-            )
-
-            # Isolated transaction with serialization-conflict retry
+            # A finished task is never run again: a copy of it is.
             from fastedgy.orm import with_transaction
 
-            await with_transaction(cloned_task.save)
-            return cloned_task
+            return await with_transaction(partial(task.duplicate, {"name": f"{task.name}_retry"}))
 
     async def get_pending_tasks_count(self) -> int:
         """Count pending tasks"""

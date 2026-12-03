@@ -17,6 +17,7 @@ logger = logging.getLogger("queued_task.worker_process")
 
 MSG_RUN = "run"
 MSG_STOP = "stop"
+MSG_INTERRUPT = "interrupt"
 MSG_STARTED = "started"
 MSG_RESULT = "result"
 MSG_SYNC_FINISHED = "sync_finished"
@@ -25,6 +26,7 @@ MSG_HEARTBEAT = "heartbeat"
 HEARTBEAT_INTERVAL = 10.0
 
 STATUS_WORKER_DIED = "worker_died"
+STATUS_INTERRUPTED = "interrupted"
 
 ENV_WORKER_PROCESS = "FASTEDGY_QUEUE_WORKER_PROCESS"
 
@@ -195,6 +197,7 @@ async def _heartbeat(conn: Connection, shutdown: asyncio.Event) -> None:
 async def _serve(conn: Connection, shutdown: asyncio.Event, index: int, shutdown_grace: float) -> None:
     loop = asyncio.get_running_loop()
     running: dict[int, asyncio.Task] = {}
+    interrupted: set[int] = set()
     closed = asyncio.Event()
 
     def on_readable() -> None:
@@ -211,9 +214,15 @@ async def _serve(conn: Connection, shutdown: asyncio.Event, index: int, shutdown
 
         if kind == MSG_RUN:
             run_id, task_id = message[1], message[2]
-            job = asyncio.create_task(_run_task(conn, index, run_id, task_id))
+            job = asyncio.create_task(_run_task(conn, index, run_id, task_id, interrupted))
             running[run_id] = job
             job.add_done_callback(lambda _t, rid=run_id: running.pop(rid, None))
+        elif kind == MSG_INTERRUPT:
+            job = running.get(message[1])
+
+            if job is not None and not job.done():
+                interrupted.add(message[1])
+                job.cancel()
         elif kind == MSG_STOP:
             shutdown.set()
 
@@ -244,13 +253,13 @@ async def _serve(conn: Connection, shutdown: asyncio.Event, index: int, shutdown
             pass
 
 
-async def _run_task(conn: Connection, index: int, run_id: int, task_id: int) -> None:
+async def _run_task(conn: Connection, index: int, run_id: int, task_id: int, interrupted: set[int]) -> None:
     from fastedgy.dependencies import get_service
     from fastedgy.orm import Registry
     from fastedgy.queued_task.services.queue_worker import QueueWorker
 
     result: dict[str, Any] = {"status": "error", "error": "worker did not report"}
-    pending_sync: asyncio.Event | None = None
+    worker: QueueWorker | None = None
 
     try:
         registry = get_service(Registry)
@@ -266,18 +275,31 @@ async def _run_task(conn: Connection, index: int, run_id: int, task_id: int) -> 
 
         worker = QueueWorker(f"worker_{index}_{run_id}")
         result = await worker.run_task(task)
-        pending_sync = worker.pending_sync_finished
-        worker.pending_sync_finished = None
-
-        if pending_sync is not None and not pending_sync.is_set():
-            result["pending_sync"] = True
-        else:
-            pending_sync = None
     except asyncio.CancelledError:
-        raise
+        # A shutdown cancels every run and lets the cancellation through; an
+        # interrupt cancels this one, stopped or cancelled from outside, and
+        # answers so that the manager frees its slot.
+        if run_id not in interrupted:
+            raise
+
+        interrupted.discard(run_id)
+        current = asyncio.current_task()
+
+        if current is not None:
+            current.uncancel()
+
+        logger.info(f"Worker {index} interrupted task {task_id}")
+        result = {"status": STATUS_INTERRUPTED}
     except Exception as e:
         logger.error(f"Worker {index} failed to run task {task_id}: {e}")
         result = {"status": "error", "error": str(e)}
+
+    pending_sync = worker.pending_sync_finished if worker is not None else None
+
+    if pending_sync is not None and not pending_sync.is_set():
+        result["pending_sync"] = True
+    else:
+        pending_sync = None
 
     # The manager arms the event on this result: notify only once it is sent.
     _send(conn, (MSG_RESULT, run_id, result))

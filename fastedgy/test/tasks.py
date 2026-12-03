@@ -1,6 +1,7 @@
 # Copyright Krafter SAS <developer@krafter.io>
 # MIT License (see LICENSE file).
 
+import asyncio
 import threading
 
 _blocking_sync_release = threading.Event()
@@ -32,6 +33,11 @@ def blocking_sync(timeout: float = 30.0) -> str:
     return "released"
 
 
+async def wait(seconds: float = 30.0) -> None:
+    """Async task that holds its run until it ends or is cancelled."""
+    await asyncio.sleep(seconds)
+
+
 def current_locale() -> str:
     from fastedgy import context
 
@@ -54,4 +60,5 @@ __all__ = [
     "make_category",
     "release_blocking_sync",
     "reset_blocking_sync",
+    "wait",
 ]

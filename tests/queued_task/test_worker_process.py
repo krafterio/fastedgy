@@ -17,6 +17,7 @@ from fastedgy.queued_task.services.worker_process import (
     MSG_STARTED,
     MSG_STOP,
     MSG_SYNC_FINISHED,
+    STATUS_INTERRUPTED,
     _run_task,
     _serve,
 )
@@ -84,7 +85,7 @@ async def test_worker_reports_started_then_result(setup_db: FastEdgy) -> None:
     await asyncio.sleep(0)
 
     run_id = next(iter(wiring.worker.runs))
-    await _run_task(wiring.child_conn, 0, run_id, task_id)
+    await _run_task(wiring.child_conn, 0, run_id, task_id, set())
     await wiring.settle()
 
     assert slot.started is True
@@ -104,7 +105,7 @@ async def test_worker_reports_a_missing_task_without_claiming_it_started(setup_d
 
     run_id = next(iter(wiring.worker.runs))
     await task.delete()
-    await _run_task(wiring.child_conn, 0, run_id, task_id)
+    await _run_task(wiring.child_conn, 0, run_id, task_id, set())
     await wiring.settle()
 
     assert (await job)["status"] == "not_found"
@@ -119,7 +120,7 @@ async def test_a_failing_task_reports_its_error(setup_db: FastEdgy) -> None:
     await asyncio.sleep(0)
 
     run_id = next(iter(wiring.worker.runs))
-    await _run_task(wiring.child_conn, 0, run_id, task_id)
+    await _run_task(wiring.child_conn, 0, run_id, task_id, set())
     await wiring.settle()
 
     assert (await job)["status"] != "success"
@@ -142,7 +143,7 @@ async def test_a_timed_out_sync_task_holds_its_slot_until_its_thread_ends(
     await asyncio.sleep(0)
 
     run_id = next(iter(wiring.worker.runs))
-    runner = asyncio.create_task(_run_task(wiring.child_conn, 0, run_id, task_id))
+    runner = asyncio.create_task(_run_task(wiring.child_conn, 0, run_id, task_id, set()))
 
     try:
         result = await asyncio.wait_for(job_with_pump(job, wiring), timeout=15)
@@ -169,6 +170,77 @@ async def job_with_pump(job: asyncio.Task, wiring: Wiring) -> Any:
         await asyncio.sleep(0.05)
 
     return await job
+
+
+async def test_an_interrupt_cancels_the_run_and_frees_its_slot(setup_db: FastEdgy) -> None:
+    wiring = wire()
+    shutdown = asyncio.Event()
+    server = asyncio.create_task(_serve(wiring.child_conn, shutdown, 0, 1.0))
+    task, task_id = await doing_task(function_name="wait", args=[30.0])
+    slot = await claim_slot(wiring)
+    job = asyncio.create_task(slot.run_task(task))
+
+    try:
+        async with asyncio.timeout(10):
+            while not slot.started:
+                wiring.pump()
+                await asyncio.sleep(0.02)
+
+        task.mark_as_stopped()
+        await task.save()
+
+        assert wiring.pool.interrupt(task_id) is True
+        assert (await asyncio.wait_for(job_with_pump(job, wiring), timeout=10))["status"] == STATUS_INTERRUPTED
+
+        reloaded = await queue().get_task_by_id(task_id)
+        assert reloaded is not None
+        assert reloaded.state == QueuedTaskState.stopped
+    finally:
+        shutdown.set()
+        await asyncio.wait_for(server, timeout=5)
+
+
+async def test_an_interrupted_sync_task_holds_its_slot_until_its_thread_ends(setup_db: FastEdgy) -> None:
+    from fastedgy.test import tasks as test_tasks
+
+    test_tasks.reset_blocking_sync()
+    wiring = wire()
+    shutdown = asyncio.Event()
+    server = asyncio.create_task(_serve(wiring.child_conn, shutdown, 0, 1.0))
+    task, task_id = await doing_task(function_name="blocking_sync", args=[30.0], max_retries=0)
+    slot = await claim_slot(wiring)
+    job = asyncio.create_task(slot.run_task(task))
+
+    try:
+        async with asyncio.timeout(10):
+            while not slot.started:
+                wiring.pump()
+                await asyncio.sleep(0.02)
+
+        task.mark_as_cancelled()
+        await task.save()
+        wiring.pool.interrupt(task_id)
+        result = await asyncio.wait_for(job_with_pump(job, wiring), timeout=10)
+
+        assert result["status"] == STATUS_INTERRUPTED
+        assert result["pending_sync"] is True
+        assert slot.pending_sync_finished is not None
+        assert not slot.pending_sync_finished.is_set()
+
+        test_tasks.release_blocking_sync()
+
+        async with asyncio.timeout(10):
+            while not slot.pending_sync_finished.is_set():
+                wiring.pump()
+                await asyncio.sleep(0.02)
+    finally:
+        test_tasks.release_blocking_sync()
+        shutdown.set()
+        await asyncio.wait_for(server, timeout=5)
+
+
+async def test_an_interrupt_for_a_task_no_slot_runs_reaches_nobody(setup_db: FastEdgy) -> None:
+    assert wire().pool.interrupt(999999) is False
 
 
 async def test_worker_beats_while_it_serves(setup_db: FastEdgy) -> None:

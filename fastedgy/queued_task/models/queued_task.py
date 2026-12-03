@@ -2,13 +2,15 @@
 # MIT License (see LICENSE file).
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
-from fastedgy.i18n import _ts
+from fastedgy.i18n import _t, _ts
 from fastedgy.models.base import BaseModel
 from fastedgy.orm import fields
+from fastedgy.orm.filter import R
+from fastedgy.orm.signals import pre_save
 
 if TYPE_CHECKING:
     from fastedgy.models.queued_task import BaseQueuedTask as QueuedTask
@@ -60,7 +62,7 @@ class QueuedTaskMixin(BaseModel):
     serialized_function: bytes | None = fields.BinaryField(null=True, label=_ts("Serialized function"))
 
     state: QueuedTaskState = fields.ChoiceField(
-        choices=QueuedTaskState, default=QueuedTaskState.enqueued, label=_ts("State")
+        choices=QueuedTaskState, default=QueuedTaskState.enqueued, copy=False, label=_ts("State")
     )
 
     args: list = fields.JSONField(default=[], label=_ts("Positional arguments"))
@@ -82,21 +84,21 @@ class QueuedTaskMixin(BaseModel):
         "QueuedTask", on_delete="CASCADE", null=True, label=_ts("Parent task")
     )
 
-    exception_name: str | None = fields.CharField(max_length=255, null=True, label=_ts("Exception name"))
+    exception_name: str | None = fields.CharField(max_length=255, null=True, copy=False, label=_ts("Exception name"))
 
-    exception_message: str | None = fields.TextField(null=True, label=_ts("Exception message"))
+    exception_message: str | None = fields.TextField(null=True, copy=False, label=_ts("Exception message"))
 
-    exception_info: str | None = fields.TextField(null=True, label=_ts("Exception info"))
+    exception_info: str | None = fields.TextField(null=True, copy=False, label=_ts("Exception info"))
 
-    execution_time: float = fields.FloatField(default=0.0, label=_ts("Execution time (seconds)"))
+    execution_time: float = fields.FloatField(default=0.0, copy=False, label=_ts("Execution time (seconds)"))
 
-    date_enqueued: datetime | None = fields.DateTimeField(null=True, label=_ts("Enqueued date"))
+    date_enqueued: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Enqueued date"))
 
-    date_started: datetime | None = fields.DateTimeField(null=True, label=_ts("Start date"))
+    date_started: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Start date"))
 
-    date_stopped: datetime | None = fields.DateTimeField(null=True, label=_ts("Stop date"))
+    date_stopped: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Stop date"))
 
-    date_ended: datetime | None = fields.DateTimeField(null=True, label=_ts("End date"))
+    date_ended: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("End date"))
 
     auto_remove: bool = fields.BooleanField(default=False, label=_ts("Auto remove after success"))
 
@@ -106,13 +108,13 @@ class QueuedTaskMixin(BaseModel):
     # reaper recover a 'doing' row immediately when its owner dies instead
     # of waiting for the task-timeout criterion — essential with start-first
     # deploys where several containers (= servers) briefly overlap.
-    claimed_by: str | None = fields.CharField(max_length=255, null=True, label=_ts("Owner server"))
+    claimed_by: str | None = fields.CharField(max_length=255, null=True, copy=False, label=_ts("Owner server"))
 
     # Bounded auto-retry: a failed run is re-enqueued with an exponential
     # delay until retry_count reaches the budget, then fails terminally.
     # max_retries NULL → the QUEUED_TASK_MAX_RETRIES config default applies
     # at failure time. Manual restart/retry resets retry_count (fresh budget).
-    retry_count: int = fields.IntegerField(default=0, label=_ts("Automatic retry count"))
+    retry_count: int = fields.IntegerField(default=0, copy=False, label=_ts("Automatic retry count"))
 
     max_retries: int | None = fields.IntegerField(null=True, label=_ts("Maximum automatic retries"))
 
@@ -122,72 +124,23 @@ class QueuedTaskMixin(BaseModel):
     # deliberate per-task stop (QueuedTaskRef.stop) leaves it FALSE → 'stopped'
     # stays a terminal voluntary state, restarted manually only. The reaper
     # re-enqueues stopped+resume_requested rows once their owner is dead.
-    resume_requested: bool = fields.BooleanField(default=False, label=_ts("Resume requested after shutdown"))
+    resume_requested: bool = fields.BooleanField(
+        default=False, copy=False, label=_ts("Resume requested after shutdown")
+    )
 
-    date_done: datetime | None = fields.DateTimeField(null=True, label=_ts("Success date"))
+    date_done: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Success date"))
 
-    date_cancelled: datetime | None = fields.DateTimeField(null=True, label=_ts("Cancellation date"))
+    date_cancelled: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Cancellation date"))
 
-    date_failed: datetime | None = fields.DateTimeField(null=True, label=_ts("Failure date"))
-
-    async def save(
-        self,
-        force_insert: bool = False,
-        values: dict[str, Any] | set[str] | None = None,
-        force_save: bool | None = None,
-    ) -> Self:
-        """Override save to auto-generate name and compute dates"""
-        # Read through extract_db_fields rather than off the instance: an
-        # attribute the instance never loaded is lazy-loaded on access, which
-        # refreshes the whole row from the database and silently discards the
-        # changes the caller made before calling save. `getattr` with a default
-        # does not help, it swallows the error but the reload already happened.
-        loaded = self.extract_db_fields()
-
-        if not loaded.get("name"):
-            module_name = loaded.get("module_name")
-            function_name = loaded.get("function_name")
-            self.name = f"{module_name}.{function_name}" if module_name and function_name else "local_function"
-
-        if not loaded.get("date_enqueued") and loaded.get("state") == QueuedTaskState.enqueued:
-            self.date_enqueued = datetime.now(UTC)
-
-        self._compute_dates(loaded)
-
-        return await super().save(force_insert, values, force_save)
-
-    def _compute_dates(self, loaded: dict[str, Any]) -> None:
-        """Derive the end date from the last significant one, then the duration"""
-        self.date_ended = (
-            loaded.get("date_done")
-            or loaded.get("date_cancelled")
-            or loaded.get("date_failed")
-            or loaded.get("date_stopped")
-        )
-
-        date_started = loaded.get("date_started")
-        if date_started and self.date_ended:
-            self.execution_time = (self.date_ended - date_started).total_seconds()
-        elif loaded.get("execution_time") is None:
-            self.execution_time = 0.0
+    date_failed: datetime | None = fields.DateTimeField(null=True, copy=False, label=_ts("Failure date"))
 
     def mark_as_doing(self):
         """Mark task as running"""
         self.state = QueuedTaskState.doing
-        self.date_started = datetime.now(UTC)
-        self.date_stopped = None
-        self.date_done = None
-        self.date_cancelled = None
-        self.date_failed = None
-        self.date_ended = None
-        self.exception_name = None
-        self.exception_message = None
-        self.exception_info = None
 
     def mark_as_done(self):
         """Mark task as successfully completed"""
         self.state = QueuedTaskState.done
-        self.date_done = datetime.now(UTC)
 
     def mark_as_failed(
         self,
@@ -197,7 +150,6 @@ class QueuedTaskMixin(BaseModel):
     ):
         """Mark task as failed"""
         self.state = QueuedTaskState.failed
-        self.date_failed = datetime.now(UTC)
         if exception_name:
             self.exception_name = exception_name
         if exception_message:
@@ -208,37 +160,14 @@ class QueuedTaskMixin(BaseModel):
     def mark_as_stopped(self):
         """Mark task as stopped"""
         self.state = QueuedTaskState.stopped
-        self.date_stopped = datetime.now(UTC)
 
     def mark_as_cancelled(self):
         """Mark task as cancelled"""
         self.state = QueuedTaskState.cancelled
-        self.date_cancelled = datetime.now(UTC)
 
     def mark_as_waiting(self):
         """Mark task as waiting"""
         self.state = QueuedTaskState.waiting
-
-    def restart(self):
-        """Reset task to queue by resetting all state fields"""
-        self.state = QueuedTaskState.enqueued
-        self.date_enqueued = datetime.now(UTC)
-        self._reset_execution_fields()
-
-    def _reset_execution_fields(self):
-        """Reset all execution-related fields"""
-        self.date_started = None
-        self.date_stopped = None
-        self.date_ended = None
-        self.date_done = None
-        self.date_cancelled = None
-        self.date_failed = None
-        self.execution_time = 0.0
-        self.exception_name = None
-        self.exception_message = None
-        self.exception_info = None
-        self.retry_count = 0
-        self.resume_requested = False
 
     @property
     def is_finished(self) -> bool:
@@ -274,3 +203,116 @@ class QueuedTaskMixin(BaseModel):
             QueuedTaskState.waiting,
             QueuedTaskState.doing,
         ]
+
+
+# The changes of state a write through the ORM may make. The worker moves its
+# tasks in SQL and writes their dates itself: these rules never see it.
+_TRANSITIONS: dict[QueuedTaskState, tuple[QueuedTaskState, ...]] = {
+    QueuedTaskState.enqueued: (QueuedTaskState.waiting, QueuedTaskState.doing, QueuedTaskState.cancelled),
+    QueuedTaskState.waiting: (QueuedTaskState.enqueued, QueuedTaskState.cancelled),
+    QueuedTaskState.doing: (
+        QueuedTaskState.done,
+        QueuedTaskState.failed,
+        QueuedTaskState.stopped,
+        QueuedTaskState.cancelled,
+    ),
+    QueuedTaskState.stopped: (QueuedTaskState.enqueued, QueuedTaskState.cancelled),
+}
+
+_END_DATES: dict[QueuedTaskState, str] = {
+    QueuedTaskState.done: "date_done",
+    QueuedTaskState.failed: "date_failed",
+    QueuedTaskState.stopped: "date_stopped",
+    QueuedTaskState.cancelled: "date_cancelled",
+}
+
+_RUN_FIELDS: dict[str, Any] = {
+    "date_stopped": None,
+    "date_ended": None,
+    "date_done": None,
+    "date_cancelled": None,
+    "date_failed": None,
+    "execution_time": 0.0,
+    "exception_name": None,
+    "exception_message": None,
+    "exception_info": None,
+}
+
+
+async def on_queued_task_pre_save(
+    sender: type[QueuedTaskMixin], model_instance: Any, column_values: dict[str, Any], is_update: bool, **kwargs: Any
+) -> None:
+    """Derive from the state a task takes the fields that follow it, and refuse
+    a change of state its life does not allow.
+
+    Written into ``column_values``, which Edgy has already read off the
+    instance: it writes them, then copies them back onto the instance."""
+    if not column_values.get("name") and (not is_update or "name" in column_values):
+        module_name, function_name = column_values.get("module_name"), column_values.get("function_name")
+        column_values["name"] = f"{module_name}.{function_name}" if module_name and function_name else "local_function"
+
+    if "state" not in column_values:
+        return
+
+    state = column_values["state"]
+    stored: Any = None
+
+    if is_update:
+        record_id = column_values.get("id", model_instance.__dict__.get("id"))
+        stored = (
+            await sender.global_query.only("state", "date_started", "date_enqueued")
+            .filter(R("id", "=", record_id))
+            .get()
+        )
+
+        if state == stored.state:
+            return
+
+        if state not in _TRANSITIONS.get(stored.state, ()):
+            raise ValueError(
+                _t("A task cannot go from {previous} to {state}", previous=stored.state.name, state=str(state))
+            )
+
+    def current(name: str) -> Any:
+        return column_values[name] if name in column_values else getattr(stored, name, None)
+
+    now = datetime.now(UTC)
+
+    if state == QueuedTaskState.enqueued:
+        if stored is not None and stored.state == QueuedTaskState.stopped:
+            column_values.update(
+                _RUN_FIELDS,
+                date_started=None,
+                date_enqueued=now,
+                retry_count=0,
+                resume_requested=False,
+                claimed_by=None,
+            )
+        elif not current("date_enqueued"):
+            column_values["date_enqueued"] = now
+    elif state == QueuedTaskState.doing:
+        column_values.update(_RUN_FIELDS, date_started=current("date_started") or now)
+    elif date_field := _END_DATES.get(state):
+        ended = column_values.get(date_field) or now
+        started = current("date_started")
+        column_values[date_field] = ended
+        column_values["date_ended"] = ended
+        column_values["execution_time"] = (ended - started).total_seconds() if started else 0.0
+
+        if state in (QueuedTaskState.stopped, QueuedTaskState.cancelled):
+            column_values["resume_requested"] = False
+
+
+_registered_queued_task_models: set[type] = set()
+
+
+def register_all_queued_task_signals() -> None:
+    """Wire the state rules on every concrete queued task model: Edgy sends a
+    signal with the concrete class, never the mixin."""
+    from fastedgy.dependencies import get_service
+    from fastedgy.orm import Registry
+
+    for model_cls in get_service(Registry).models.values():
+        if issubclass(model_cls, QueuedTaskMixin) and model_cls not in _registered_queued_task_models:
+            _registered_queued_task_models.add(model_cls)
+            pre_save.connect(on_queued_task_pre_save, sender=model_cls)

@@ -33,6 +33,8 @@ async def _done(auto_remove: bool = True, **kwargs: Any) -> Any:
         auto_remove=auto_remove,
         **kwargs,
     )
+    task.mark_as_doing()
+    await task.save()
     task.mark_as_done()
     await task.save()
 

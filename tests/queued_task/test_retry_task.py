@@ -15,6 +15,8 @@ async def test_retry_failed_task_clones_it(setup_db: FastEdgy) -> None:
     assert task.id is not None
     loaded = await queue().get_task_by_id(task.id)
     assert loaded is not None
+    loaded.mark_as_doing()
+    await loaded.save()
     loaded.mark_as_failed(exception_name="ValueError", exception_message="boom")
     await loaded.save()
 
@@ -32,6 +34,8 @@ async def test_retry_stopped_task_reenqueues_the_same_task(setup_db: FastEdgy) -
     assert task.id is not None
     loaded = await queue().get_task_by_id(task.id)
     assert loaded is not None
+    loaded.mark_as_doing()
+    await loaded.save()
     loaded.mark_as_stopped()
     await loaded.save()
 

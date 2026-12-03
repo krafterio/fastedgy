@@ -406,18 +406,25 @@ class QueueWorker:
                 awaitable = loop.run_in_executor(None, contextvars.copy_context().run, _run_sync)
 
             timeout = int(self.config.task_timeout or 0)
-            if timeout > 0:
-                try:
-                    result = await asyncio.wait_for(awaitable, timeout=timeout)
-                except TimeoutError:
-                    if sync_finished is not None and not sync_finished.is_set():
-                        # Zombie executor thread: expose its end-of-life
-                        # event so the manager keeps the channel slot
-                        # until the body actually stops running.
-                        self.pending_sync_finished = sync_finished
-                    raise TaskTimeoutError(f"Task execution exceeded task_timeout ({timeout}s)") from None
-            else:
-                result = await awaitable
+            try:
+                if timeout > 0:
+                    try:
+                        result = await asyncio.wait_for(awaitable, timeout=timeout)
+                    except TimeoutError:
+                        if sync_finished is not None and not sync_finished.is_set():
+                            # Zombie executor thread: expose its end-of-life
+                            # event so the manager keeps the channel slot
+                            # until the body actually stops running.
+                            self.pending_sync_finished = sync_finished
+                        raise TaskTimeoutError(f"Task execution exceeded task_timeout ({timeout}s)") from None
+                else:
+                    result = await awaitable
+            except asyncio.CancelledError:
+                # Interrupted: the thread of a sync function runs on, the
+                # slot kept until it ends, as on a timeout.
+                if sync_finished is not None and not sync_finished.is_set():
+                    self.pending_sync_finished = sync_finished
+                raise
 
             logger.debug(f"Task function result: {result}")
 

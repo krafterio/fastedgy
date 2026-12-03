@@ -64,6 +64,21 @@ async def manage_tasks(tasks: QueuedTasks = Inject(QueuedTasks)):
         return {"cancelled": True}
 ```
 
+## Changing the State of a Task
+
+A task changes state through the ORM, or the generated routes of its model, like any record: set `state` and save it (`mark_as_stopped()` and the other helpers set the state alone). On save, its dates follow the state it takes (`date_started`, `date_done`, `date_ended`, `execution_time`...), and a change its life does not allow is refused with a `ValueError`, a 422 through the API:
+
+| From | To |
+|------|----|
+| `enqueued` | `waiting`, `doing`, `cancelled` |
+| `waiting` | `enqueued`, `cancelled` |
+| `doing` | `done`, `failed`, `stopped`, `cancelled` |
+| `stopped` | `enqueued`, `cancelled` |
+
+`waiting` holds a task back: no worker claims it until it is `enqueued` again, at its place in the queue. A `stopped` task enqueued again starts a new run, its dates, its error and its retry count reset. A `done`, `failed` or `cancelled` task never runs again: `duplicate()` makes a copy of it, enqueued, and `retry_task()` does so for these states.
+
+A running task stopped or cancelled this way is interrupted: the worker running it, in any process, cancels its coroutine. A synchronous function runs in a thread, which cannot be interrupted: it runs to its end, holding its slot until then, and its result is discarded.
+
 ## Task Functions
 
 A task is stored as the module and the name of its function, and the worker imports that function again to run it. It must therefore be a module-level function, of the application code (under the server directory) or of a `fastedgy` / `fastedgy_*` package. A local function, a closure, a lambda, a bound method or a `functools.partial` is refused by `add_task`, and so is a function a module only imports from elsewhere:

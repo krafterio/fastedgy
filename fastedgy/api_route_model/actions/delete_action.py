@@ -77,37 +77,50 @@ async def delete_item_action[M: BaseModel | BaseView](
     transformers_ctx: dict[str, Any] | None = None,
 ) -> None:
     try:
-        vtr = get_service(ViewTransformerRegistry)
-        transformers_ctx = transformers_ctx or {}
-        if query is None:
-            query = model_cls.query.get_queryset()
-        elif isinstance(query, BaseManager):
-            query = query.get_queryset()
-
-        transformers_ctx["item_id"] = item_id
-        for transformer in vtr.get_transformers(PreLoadRecordViewTransformer, model_cls, transformers):
-            query = await transformer.pre_load_record(request, query, transformers_ctx)
-
-        resolved_id = transformers_ctx.get("item_id", item_id)
-        item = await query.filter(id=resolved_id).get()
-
-        for transformer in vtr.get_transformers(PreDeleteTransformer, model_cls, transformers):
-            await transformer.pre_delete(request, item, transformers_ctx)
-            override = transformers_ctx.pop("override_item", None)
-            if override is not None:
-                item = override
-
-        if not transformers_ctx.get("skip_delete"):
-            await item.delete()
-
-        for transformer in vtr.get_transformers(PostDeleteTransformer, model_cls, transformers):
-            await transformer.post_delete(request, item, transformers_ctx)
+        await apply_delete_item(request, model_cls, item_id, query, transformers, transformers_ctx)
     except Exception as e:
         handle_action_exception(e, model_cls, not_found_message)
 
 
+async def apply_delete_item[M: BaseModel | BaseView](
+    request: Request,
+    model_cls: type[M],
+    item_id: int,
+    query: QuerySet | BaseManager | None = None,
+    transformers: list[type[BaseViewTransformer]] | None = None,
+    transformers_ctx: dict[str, Any] | None = None,
+) -> None:
+    """The body of the DELETE action, outside any transaction and error mapping."""
+    vtr = get_service(ViewTransformerRegistry)
+    transformers_ctx = {} if transformers_ctx is None else transformers_ctx
+    if query is None:
+        query = model_cls.query.get_queryset()
+    elif isinstance(query, BaseManager):
+        query = query.get_queryset()
+
+    transformers_ctx["item_id"] = item_id
+    for transformer in vtr.get_transformers(PreLoadRecordViewTransformer, model_cls, transformers):
+        query = await transformer.pre_load_record(request, query, transformers_ctx)
+
+    resolved_id = transformers_ctx.get("item_id", item_id)
+    item = await query.filter(id=resolved_id).get()
+
+    for transformer in vtr.get_transformers(PreDeleteTransformer, model_cls, transformers):
+        await transformer.pre_delete(request, item, transformers_ctx)
+        override = transformers_ctx.pop("override_item", None)
+        if override is not None:
+            item = override
+
+    if not transformers_ctx.get("skip_delete"):
+        await item.delete()
+
+    for transformer in vtr.get_transformers(PostDeleteTransformer, model_cls, transformers):
+        await transformer.post_delete(request, item, transformers_ctx)
+
+
 __all__ = [
     "DeleteApiRouteAction",
+    "apply_delete_item",
     "delete_item_action",
     "generate_delete_item",
 ]

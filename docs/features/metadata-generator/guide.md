@@ -20,6 +20,7 @@ Each registered model generates metadata containing:
 - **label**: Human-readable singular name
 - **label_plural**: Human-readable plural name
 - **searchable**: Whether model has searchable fields
+- **actions**: The actions of the API the model's routes answer (`list`, `patch`, `batch_delete`, `batch_duplicate`...)
 - **fields**: Dictionary of field metadata
 
 ### Field metadata

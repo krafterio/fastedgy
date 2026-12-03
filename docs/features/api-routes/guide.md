@@ -364,6 +364,30 @@ X-Filter: ["category", "=", 3]
 
 The order is the one the list route returns, `id` breaking the ties, whatever field it sorts on.
 
+## Batch Writes
+
+Every model with the `patch` or the `delete` action also answers the same write on many records at once, in one transaction:
+
+```bash
+PATCH /api/products/batch
+{"ids": [3, 8, 13], "values": {"is_active": false}}
+
+DELETE /api/products/batch
+X-Filter: ["category", "=", 3]
+{"except": [8]}
+```
+
+A batch names its records by `ids`, or takes every record the `X-Filter` header answers but those of `except`, read as the list route reads them. It is refused whole, nothing written, when a named id is out of reach (404) or when it reaches more records than its bound (422): `ORM_MAX_LIMIT_WRITE` and `ORM_MAX_LIMIT_DELETE`, 10000 by default, 0 for none. `PATCH` answers the records written, with the fields of `X-Fields`. Disable one with `batch_patch=False` or `batch_delete=False`.
+
+`POST /api/products/batch/duplicate` creates a copy of each record of a batch through the model's `duplicate()`, the fields declared copyable and the to-many links carried over. It is off unless the model asks for it:
+
+```python
+@api_route_model(batch_duplicate=True)
+class Product(Model): ...
+```
+
+The metadata of a model lists the actions its routes answer (`actions`), so a client offers on its records the ones it may run.
+
 ## Error Handling
 
 Generated endpoints provide consistent error responses:

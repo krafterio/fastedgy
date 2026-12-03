@@ -89,10 +89,27 @@ async def generate_metadata_model(model_cls: type[BaseModel | BaseView]) -> Meta
         synchronizable=synchronizable_mode != "none",
         synchronizable_mode=synchronizable_mode,
         has_extra_fields=has_extra_fields(model_cls),
+        actions=resolve_actions(model_cls),
         fields=fields,
     )
 
     return metadata
+
+
+def resolve_actions(model_cls: type[BaseModel | BaseView]) -> list[str]:
+    """The actions of the API the routes of the model answer, by name: what a
+    client offers on its records."""
+    from fastedgy.api_route_model.action import ApiRouteActionRegistry
+    from fastedgy.api_route_model.actions.sync_action import registered_actions_options
+    from fastedgy.dependencies import get_service
+
+    options = registered_actions_options(model_cls)
+
+    return [
+        name
+        for name, action in get_service(ApiRouteActionRegistry).get_all_actions().items()
+        if action.should_register(options)
+    ]
 
 
 def resolve_synchronizable_mode(model_cls: type[BaseModel | BaseView]) -> str:

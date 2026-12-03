@@ -106,6 +106,7 @@ class MetadataModel(BaseModel, frozen=True):  # pyright: ignore[reportGeneralTyp
     synchronizable: bool = False
     synchronizable_mode: str = "none"
     has_extra_fields: bool = False
+    actions: list[str] = []
     fields: dict[str, MetadataField]
 
 

@@ -300,6 +300,12 @@ class BaseSettings(PydanticBaseSettings):
     # included: a path that walks a relation and back has no end otherwise.
     filter_max_depth: int = 8
 
+    # Batches
+    # The records one batch route reaches at most, 0 for no bound: a batch past
+    # its bound is refused whole, never trimmed.
+    orm_max_limit_write: int = 10_000
+    orm_max_limit_delete: int = 10_000
+
     # Images
     image_quality: int = 80
     image_max_pixels: int | None = None

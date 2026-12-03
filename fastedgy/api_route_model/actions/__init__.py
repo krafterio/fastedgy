@@ -1,6 +1,11 @@
 # Copyright Krafter SAS <developer@krafter.io>
 # MIT License (see LICENSE file).
 
+from fastedgy.api_route_model.actions.batch_action import (
+    BatchDeleteApiRouteAction,
+    BatchDuplicateApiRouteAction,
+    BatchPatchApiRouteAction,
+)
 from fastedgy.api_route_model.actions.create_action import CreateApiRouteAction
 from fastedgy.api_route_model.actions.delete_action import DeleteApiRouteAction
 from fastedgy.api_route_model.actions.export_action import ExportApiRouteAction
@@ -16,6 +21,9 @@ from fastedgy.api_route_model.actions.sync_action import SyncApiRouteAction
 from fastedgy.api_route_model.actions.translations_action import TranslationsApiRouteAction
 
 __all__ = [
+    "BatchDeleteApiRouteAction",
+    "BatchDuplicateApiRouteAction",
+    "BatchPatchApiRouteAction",
     "CreateApiRouteAction",
     "DeleteApiRouteAction",
     "ExportApiRouteAction",

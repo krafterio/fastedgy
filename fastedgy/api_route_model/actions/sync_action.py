@@ -215,7 +215,7 @@ def is_sync_enabled(model_cls: TypeModel) -> bool:
     Drives the ``synchronizable`` metadata flag: a model exposes offline sync as
     soon as its ``api_route_model`` registers the ``sync`` action.
     """
-    return SyncApiRouteAction.should_register(_registered_actions_options(model_cls))
+    return SyncApiRouteAction.should_register(registered_actions_options(model_cls))
 
 
 def validate_sync_mode(mode: str) -> str:
@@ -241,7 +241,7 @@ def sync_mode(model_cls: TypeModel) -> str:
     ``synchronizable_mode`` metadata field; a model without the sync action is
     ``none``.
     """
-    options = _registered_actions_options(model_cls)
+    options = registered_actions_options(model_cls)
 
     if not SyncApiRouteAction.should_register(options):
         return "none"
@@ -261,7 +261,7 @@ def allowed_sync_ops(model_cls: TypeModel) -> tuple[str, ...]:
     action to be enabled, ``delete`` the ``delete`` action. An unregistered
     model falls back to the action defaults (both enabled).
     """
-    options = _registered_actions_options(model_cls)
+    options = registered_actions_options(model_cls)
     ops: list[str] = []
 
     if PatchApiRouteAction.should_register(options):
@@ -273,7 +273,7 @@ def allowed_sync_ops(model_cls: TypeModel) -> tuple[str, ...]:
     return tuple(ops)
 
 
-def _registered_actions_options(model_cls: TypeModel) -> RouteModelOptions:
+def registered_actions_options(model_cls: TypeModel) -> RouteModelOptions:
     for registry_ref in (RouteModelRegistry, CONSOLE_ROUTE_MODEL_REGISTRY_TOKEN):
         try:
             registry = get_service(registry_ref)
@@ -500,5 +500,6 @@ __all__ = [
     "SyncOperationResult",
     "allowed_sync_ops",
     "is_sync_enabled",
+    "registered_actions_options",
     "sync_items_action",
 ]

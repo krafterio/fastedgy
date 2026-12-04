@@ -846,3 +846,12 @@ msgstr "Caduca el"
 
 msgid "Empty: the stock does not expire, it lasts until it is spent."
 msgstr "Vacío: el stock no caduca, dura hasta agotarse."
+
+msgid "A batch names its records by ids or by a filter"
+msgstr "Un lote designa sus registros por sus ids o por un filtro"
+
+msgid "The batch reaches {count} records of {model_name}, more than {limit}"
+msgstr "El lote abarca {count} registros de {model_name}, por encima del límite de {limit}"
+
+msgid "A task cannot go from {previous} to {state}"
+msgstr "Una tarea no puede pasar de {previous} a {state}"

@@ -852,3 +852,12 @@ msgstr "Expire le"
 
 msgid "Empty: the stock does not expire, it lasts until it is spent."
 msgstr "Vide : le stock n'expire pas, il dure jusqu'à épuisement."
+
+msgid "A batch names its records by ids or by a filter"
+msgstr "Un lot désigne ses enregistrements par leurs ids ou par un filtre"
+
+msgid "The batch reaches {count} records of {model_name}, more than {limit}"
+msgstr "Le lot porte sur {count} enregistrements de {model_name}, au-delà de la limite de {limit}"
+
+msgid "A task cannot go from {previous} to {state}"
+msgstr "Une tâche ne peut pas passer de {previous} à {state}"

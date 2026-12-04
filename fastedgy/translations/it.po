@@ -844,3 +844,12 @@ msgstr "Scade il"
 
 msgid "Empty: the stock does not expire, it lasts until it is spent."
 msgstr "Vuoto: lo stock non scade, dura fino a esaurimento."
+
+msgid "A batch names its records by ids or by a filter"
+msgstr "Un lotto indica i suoi record tramite i loro id o tramite un filtro"
+
+msgid "The batch reaches {count} records of {model_name}, more than {limit}"
+msgstr "Il lotto riguarda {count} record di {model_name}, oltre il limite di {limit}"
+
+msgid "A task cannot go from {previous} to {state}"
+msgstr "Un'attività non può passare da {previous} a {state}"

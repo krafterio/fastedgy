@@ -846,3 +846,12 @@ msgstr "Läuft ab am"
 
 msgid "Empty: the stock does not expire, it lasts until it is spent."
 msgstr "Leer: Der Vorrat läuft nicht ab, er hält bis zum Verbrauch."
+
+msgid "A batch names its records by ids or by a filter"
+msgstr "Ein Stapel benennt seine Datensätze über ihre IDs oder über einen Filter"
+
+msgid "The batch reaches {count} records of {model_name}, more than {limit}"
+msgstr "Der Stapel umfasst {count} Datensätze von {model_name}, mehr als das Limit von {limit}"
+
+msgid "A task cannot go from {previous} to {state}"
+msgstr "Eine Aufgabe kann nicht von {previous} zu {state} wechseln"

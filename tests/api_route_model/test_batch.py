@@ -23,6 +23,27 @@ async def _names(client: httpx.AsyncClient) -> list[str]:
     return [item["name"] for item in response.json()["items"]]
 
 
+async def test_batch_create_creates_one_record_per_item(auth_http: httpx.AsyncClient) -> None:
+    response = await auth_http.post(
+        "/api/test_categories/batch", json=[{"name": "Books"}, {"name": "Games"}], headers={"X-Fields": "name"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert [item["name"] for item in response.json()] == ["Books", "Games"]
+    assert await _names(auth_http) == ["Books", "Games"]
+
+
+async def test_a_batch_create_failing_on_one_item_creates_none(auth_http: httpx.AsyncClient) -> None:
+    response = await auth_http.post(
+        "/api/test_products/batch",
+        json=[{"name": "Laptop", "price": "999.00"}, {"name": "Phone", "price": "499.00", "category": 999999}],
+    )
+    listed = await auth_http.get("/api/test_products")
+
+    assert response.status_code >= 400, response.text
+    assert listed.json()["total"] == 0
+
+
 async def test_batch_patch_writes_the_same_values_to_the_records_named(auth_http: httpx.AsyncClient) -> None:
     books = await make_category(auth_http, "Books")
     games = await make_category(auth_http, "Games")
@@ -86,9 +107,11 @@ async def test_a_batch_past_its_bound_is_refused_whole(
         "PATCH", "/api/test_categories/batch", json={"except": [], "values": {"name": "Sold"}}
     )
     deleted = await auth_http.request("DELETE", "/api/test_categories/batch", json={"except": []})
+    created = await auth_http.post("/api/test_categories/batch", json=[{"name": "Music"}, {"name": "Films"}])
 
     assert patched.status_code == 422
     assert deleted.status_code == 422
+    assert created.status_code == 422
     assert await _names(auth_http) == ["Books", "Games"]
 
 
@@ -133,5 +156,5 @@ async def test_the_metadata_names_the_actions_of_a_model(auth_http: httpx.AsyncC
     product = await registry.get_metadata("product")
     category = await registry.get_metadata("category")
 
-    assert {"batch_patch", "batch_delete", "batch_duplicate"} <= set(product.actions)
+    assert {"batch_create", "batch_patch", "batch_delete", "batch_duplicate"} <= set(product.actions)
     assert "batch_duplicate" not in category.actions

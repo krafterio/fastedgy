@@ -85,6 +85,21 @@ async def create_item_action[M: BaseModel | BaseView](
     transformers: list[type[BaseViewTransformer]] | None = None,
     transformers_ctx: dict[str, Any] | None = None,
 ) -> M | dict[str, Any]:
+    try:
+        return await apply_create_item(request, model_cls, item_data, fields, transformers, transformers_ctx)
+    except Exception as e:
+        handle_action_exception(e, model_cls)
+
+
+async def apply_create_item[M: BaseModel | BaseView](
+    request: Request,
+    model_cls: type[M],
+    item_data: BaseModel,
+    fields: str | None = None,
+    transformers: list[type[BaseViewTransformer]] | None = None,
+    transformers_ctx: dict[str, Any] | None = None,
+) -> M | dict[str, Any]:
+    """The body of the POST action, outside any transaction and error mapping."""
     from fastedgy.api_route_model.action import (
         is_foreign_key_field,
         is_relation_field,
@@ -193,13 +208,14 @@ async def create_item_action[M: BaseModel | BaseView](
             item_dump = await transformer.get_view(request, item, item_dump, transformers_ctx)
 
         return item_dump
-    except Exception as e:
+    except Exception:
         await discard_file_writes(writes)
-        handle_action_exception(e, model_cls)
+        raise
 
 
 __all__ = [
     "CreateApiRouteAction",
+    "apply_create_item",
     "create_item_action",
     "generate_create_item",
 ]

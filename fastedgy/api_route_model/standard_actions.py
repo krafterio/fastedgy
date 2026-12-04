@@ -2,11 +2,10 @@
 # MIT License (see LICENSE file).
 
 from fastedgy.api_route_model.action import ApiRouteActionRegistry
-from fastedgy.api_route_model.actions.batch_action import (
-    BatchDeleteApiRouteAction,
-    BatchDuplicateApiRouteAction,
-    BatchPatchApiRouteAction,
-)
+from fastedgy.api_route_model.actions.batch_create_action import BatchCreateApiRouteAction
+from fastedgy.api_route_model.actions.batch_delete_action import BatchDeleteApiRouteAction
+from fastedgy.api_route_model.actions.batch_duplicate_action import BatchDuplicateApiRouteAction
+from fastedgy.api_route_model.actions.batch_patch_action import BatchPatchApiRouteAction
 from fastedgy.api_route_model.actions.create_action import CreateApiRouteAction
 from fastedgy.api_route_model.actions.delete_action import DeleteApiRouteAction
 from fastedgy.api_route_model.actions.export_action import ExportApiRouteAction
@@ -31,6 +30,7 @@ def register_standard_api_route_model_actions():
     arar.register_action(ImportApiRouteAction)
     arar.register_action(ImportTemplateApiRouteAction)
     # Before the routes on /{item_id}, which would take /batch for an id.
+    arar.register_action(BatchCreateApiRouteAction)
     arar.register_action(BatchPatchApiRouteAction)
     arar.register_action(BatchDeleteApiRouteAction)
     arar.register_action(BatchDuplicateApiRouteAction)

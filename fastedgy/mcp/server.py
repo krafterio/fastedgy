@@ -37,7 +37,8 @@ DEFAULT_INSTRUCTIONS = (
     "guess a field name or a filter operator. `list_records` is the only source on records: never "
     "describe a record you have not read. `create_record`, `update_record` and `delete_record` apply "
     "immediately and cannot be undone, so only write what the user actually asked for, and pass only "
-    "the fields that change on an update."
+    "the fields that change on an update. To write several records, prefer `create_records`, "
+    "`update_records` and `delete_records`: one call, one transaction, all of them or none."
 )
 
 # A tool result is never cacheable, only these six methods are: the catalogue is

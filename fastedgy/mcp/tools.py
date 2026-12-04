@@ -17,6 +17,11 @@ from fastapi import HTTPException
 
 from fastedgy import context
 from fastedgy.api_route_model.action import ApiRouteActionRegistry
+from fastedgy.api_route_model.action.batch import BatchRecords
+from fastedgy.api_route_model.actions.batch_create_action import batch_create_action
+from fastedgy.api_route_model.actions.batch_delete_action import batch_delete_action
+from fastedgy.api_route_model.actions.batch_duplicate_action import batch_duplicate_action
+from fastedgy.api_route_model.actions.batch_patch_action import batch_patch_action
 from fastedgy.api_route_model.actions.create_action import create_item_action
 from fastedgy.api_route_model.actions.delete_action import delete_item_action
 from fastedgy.api_route_model.actions.get_action import get_item_action
@@ -85,6 +90,13 @@ _FILTER_ARG = {
         '`get_model_info`. Examples: ["name", "ilike", "%draft%"] and '
         '["&", [["state", "in", ["todo", "doing"]], ["assignee.email", "=", "a@b.co"]]]'
     ),
+}
+
+_IDS_ARG = {"type": "array", "items": {"type": "integer"}, "description": "Ids of the records, instead of `filter`."}
+
+_BATCH_FILTER_ARG = {
+    **_FILTER_ARG,
+    "description": f"Every record this filter answers, instead of `ids`. {_FILTER_ARG['description']}",
 }
 
 _CONDITION_ALIASES = {"and": "&", "or": "|"}
@@ -202,6 +214,70 @@ def _model_tools(workspaced: bool) -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": properties(id={"type": "integer"}),
                 "required": required("model", "id"),
+            },
+        },
+        {
+            "name": "create_records",
+            "action": "batch_create",
+            "description": (
+                "Create several records in one transaction, one per item. Applies immediately, all of them or "
+                "none: only write what the user actually asked for."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": properties(
+                    items={
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "The field values of each record. A foreign key takes the id.",
+                    },
+                    fields=_FIELDS_ARG,
+                ),
+                "required": required("model", "items"),
+            },
+        },
+        {
+            "name": "update_records",
+            "action": "batch_patch",
+            "description": (
+                "Write the same values to several records in one transaction: those named by `ids`, or every "
+                "one `filter` answers. Applies immediately, to all of them or to none: pass only the fields that change."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": properties(
+                    ids=_IDS_ARG,
+                    filter=_BATCH_FILTER_ARG,
+                    values={"type": "object", "description": "Only the fields that change, the same for every record."},
+                    fields=_FIELDS_ARG,
+                ),
+                "required": required("model", "values"),
+            },
+        },
+        {
+            "name": "delete_records",
+            "action": "batch_delete",
+            "description": (
+                "Delete several records in one transaction: those named by `ids`, or every one `filter` answers. "
+                "Applies immediately, to all of them or to none, and cannot be undone."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": properties(ids=_IDS_ARG, filter=_BATCH_FILTER_ARG),
+                "required": required("model"),
+            },
+        },
+        {
+            "name": "duplicate_records",
+            "action": "batch_duplicate",
+            "description": (
+                "Copy several records in one transaction: those named by `ids`, or every one `filter` answers. "
+                "Only on the models that allow it. Applies immediately, to all of them or to none."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": properties(ids=_IDS_ARG, filter=_BATCH_FILTER_ARG, fields=_FIELDS_ARG),
+                "required": required("model"),
             },
         },
         {
@@ -350,6 +426,10 @@ BUILTIN_TOOL_NAMES = frozenset(
         "create_record",
         "update_record",
         "delete_record",
+        "create_records",
+        "update_records",
+        "delete_records",
+        "duplicate_records",
         "request",
     }
 )
@@ -583,6 +663,37 @@ async def call_tool(request: Request, name: str, arguments: dict[str, Any]) -> l
 
         return [types.TextContent(type="text", text="Deleted")]
 
+    if name == "create_records":
+        create_model = cast(Any, ModelCreate[model_cls])
+        items = await batch_create_action(
+            request, model_cls, [create_model.model_validate(values) for values in arguments["items"]], fields=fields
+        )
+
+        return _json_content([_dump(item) for item in items])
+
+    if name in ("update_records", "delete_records", "duplicate_records"):
+        records, filters = _batch_records(arguments)
+
+        try:
+            if name == "update_records":
+                data = cast(Any, ModelUpdate[model_cls]).model_validate(arguments["values"])
+                items = await batch_patch_action(request, model_cls, records, data, filters=filters, fields=fields)
+
+                return _json_content([_dump(item) for item in items])
+
+            if name == "duplicate_records":
+                copies = await batch_duplicate_action(
+                    request, cast(type[BaseModel], model_cls), records, filters=filters, fields=fields
+                )
+
+                return _json_content(copies)
+
+            await batch_delete_action(request, model_cls, records, filters=filters)
+        except HTTPException as e:
+            raise _filter_error(e, filters) from e
+
+        return [types.TextContent(type="text", text="Deleted")]
+
     raise HTTPException(status_code=404, detail=f"Unknown tool '{name}'")
 
 
@@ -591,6 +702,21 @@ async def _call_registered_tool(tool: McpTool, arguments: dict[str, Any]) -> lis
 
     # A handler may build its own content blocks; anything else is JSON.
     return result if isinstance(result, list) and result and hasattr(result[0], "type") else _json_content(result)
+
+
+def _batch_records(arguments: dict[str, Any]) -> tuple[BatchRecords, str | None]:
+    """The records of a batch tool, named by `ids` or by a `filter`, never both
+    and never neither: an empty filter would reach every record of the model."""
+    ids = arguments.get("ids")
+    filters = arguments.get("filter")
+
+    if bool(ids) == bool(filters):
+        raise HTTPException(status_code=400, detail="Name the records by `ids` or by a `filter`, one of the two")
+
+    if ids:
+        return BatchRecords(ids=ids), None
+
+    return BatchRecords.model_validate({"except": []}), json.dumps(_normalize_filter(filters))
 
 
 def _filter_error(error: HTTPException, filters: Any) -> HTTPException:

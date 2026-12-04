@@ -160,7 +160,17 @@ app.include_router(
 app.include_router(create_mcp_router())
 app.include_router(
     create_mcp_router(
-        path="/mcp-readonly", disabled_tools=["create_record", "update_record", "delete_record", "request"]
+        path="/mcp-readonly",
+        disabled_tools=[
+            "create_record",
+            "update_record",
+            "delete_record",
+            "create_records",
+            "update_records",
+            "delete_records",
+            "duplicate_records",
+            "request",
+        ],
     )
 )
 ```

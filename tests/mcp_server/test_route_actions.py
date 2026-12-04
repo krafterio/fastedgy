@@ -50,6 +50,10 @@ async def test_a_tool_whose_route_is_off_is_refused(agent):
         ("create_record", {"values": {"content": "Via MCP"}}),
         ("update_record", {"id": comment.id, "values": {"content": "Renamed"}}),
         ("delete_record", {"id": comment.id}),
+        ("create_records", {"items": [{"content": "Via MCP"}]}),
+        ("update_records", {"ids": [comment.id], "values": {"content": "Renamed"}}),
+        ("delete_records", {"ids": [comment.id]}),
+        ("duplicate_records", {"ids": [comment.id]}),
     ):
         result = (await _call(agent, tool, **arguments))["result"]
 

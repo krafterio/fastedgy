@@ -33,6 +33,10 @@ view transformers behave identically whether a record is read by a web app or by
 | `create_record` | Create a record |
 | `update_record` | Update a record |
 | `delete_record` | Delete a record |
+| `create_records` | Create several records in one transaction |
+| `update_records` | Write the same values to several records, named by ids or by a filter, in one transaction |
+| `delete_records` | Delete several records, named by ids or by a filter, in one transaction |
+| `duplicate_records` | Copy several records in one transaction, on the models with `batch_duplicate` |
 | `request` | Any endpoint of the API, for what the model tools do not cover |
 
 ## Use cases

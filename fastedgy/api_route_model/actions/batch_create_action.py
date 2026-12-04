@@ -11,7 +11,7 @@ from fastedgy.api_route_model.action.batch import ensure_batch_within
 from fastedgy.api_route_model.actions.create_action import apply_create_item
 from fastedgy.api_route_model.exception import handle_action_exception
 from fastedgy.api_route_model.params import FieldSelectorHeader
-from fastedgy.api_route_model.registry import RouteModelActionOptions, RouteModelOptions, TypeModel
+from fastedgy.api_route_model.registry import RouteModelActionOptions, TypeModel
 from fastedgy.api_route_model.types import ModelCreate, ModelItem
 from fastedgy.api_route_model.view_transformer import BaseViewTransformer
 from fastedgy.config import BaseSettings
@@ -26,10 +26,7 @@ class BatchCreateApiRouteAction(BaseApiRouteAction):
     """Several records created, in one transaction."""
 
     name = "batch_create"
-
-    @classmethod
-    def should_register(cls, options: RouteModelOptions) -> bool:
-        return bool(options.get(cls.name, options.get("create", cls.default_options)))
+    inherits = "create"
 
     @classmethod
     def register_route(cls, router: APIRouter, model_cls: TypeModel, options: RouteModelActionOptions) -> None:

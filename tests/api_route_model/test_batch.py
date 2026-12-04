@@ -158,3 +158,18 @@ async def test_the_metadata_names_the_actions_of_a_model(auth_http: httpx.AsyncC
 
     assert {"batch_create", "batch_patch", "batch_delete", "batch_duplicate"} <= set(product.actions)
     assert "batch_duplicate" not in category.actions
+
+
+def test_a_batch_route_keeps_the_dependencies_of_the_action_it_repeats() -> None:
+    from fastapi import Depends
+
+    from fastedgy.api_route_model.actions import BatchCreateApiRouteAction, BatchPatchApiRouteAction
+
+    guard = [Depends(lambda: None)]
+
+    assert BatchCreateApiRouteAction.route_options({"create": {"dependencies": guard}}) == {"dependencies": guard}
+    assert BatchCreateApiRouteAction.route_options(
+        {"create": {"dependencies": guard}, "batch_create": {"dependencies": []}}
+    ) == {"dependencies": []}
+    assert BatchCreateApiRouteAction.should_register({"create": {"dependencies": guard}})
+    assert not BatchPatchApiRouteAction.should_register({"patch": False})

@@ -2,6 +2,7 @@
 # MIT License (see LICENSE file).
 
 from abc import ABC, abstractmethod
+from typing import cast
 
 from fastapi import APIRouter, HTTPException
 
@@ -22,6 +23,10 @@ class BaseApiRouteAction(ABC):
     name: str = ""
 
     default_options: bool | RouteModelActionOptions = True
+
+    # The action of one record a batch action repeats: unless the model names the
+    # batch action, it is routed where that action is, behind its dependencies.
+    inherits: str | None = None
 
     @classmethod
     @abstractmethod
@@ -46,7 +51,23 @@ class BaseApiRouteAction(ABC):
         Returns:
             True if this action should be registered, False otherwise
         """
+        if cls.inherits:
+            return bool(options.get(cls.name, options.get(cls.inherits, cls.default_options)))
+
         return bool(options.get(cls.name, cls.default_options))
+
+    @classmethod
+    def route_options(cls, options: RouteModelOptions) -> RouteModelActionOptions:
+        """The options of the route of this action, the dependencies of the action it
+        inherits included when it names none of its own."""
+        own = options.get(cls.name)
+        route_options: dict = dict(own) if isinstance(own, dict) else {}
+        inherited = options.get(cls.inherits) if cls.inherits else None
+
+        if isinstance(inherited, dict) and "dependencies" in inherited and "dependencies" not in route_options:
+            route_options["dependencies"] = inherited["dependencies"]
+
+        return cast(RouteModelActionOptions, route_options)
 
 
 class ApiRouteActionRegistry:

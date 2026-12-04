@@ -4,7 +4,6 @@
 import logging
 from collections.abc import Sequence
 from enum import Enum
-from typing import cast
 
 from fastapi import APIRouter
 from fastapi.params import Depends
@@ -12,7 +11,6 @@ from fastapi.params import Depends
 from fastedgy.api_route_model.action import ApiRouteActionRegistry
 from fastedgy.api_route_model.registry import (
     CONSOLE_ROUTE_MODEL_REGISTRY_TOKEN,
-    RouteModelActionOptions,
     RouteModelOptions,
     RouteModelRegistry,
 )
@@ -61,11 +59,9 @@ def generate_router_for_model(
     all_actions = arar.get_all_actions()
 
     # Register each action that is enabled
-    for action_name, action_cls in all_actions.items():
+    for action_cls in all_actions.values():
         if action_cls.should_register(actions_options):
-            action_opts = actions_options.get(action_name, {})
-            action_opts = action_opts if isinstance(action_opts, dict) else {}
-            action_cls.register_route(router, model_cls, cast(RouteModelActionOptions, action_opts))
+            action_cls.register_route(router, model_cls, action_cls.route_options(actions_options))
 
     return router
 

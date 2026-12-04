@@ -11,7 +11,7 @@ from fastedgy.api_route_model.action.batch import BatchRecords, batch_record_ids
 from fastedgy.api_route_model.actions.patch_action import apply_patch_item
 from fastedgy.api_route_model.exception import handle_action_exception
 from fastedgy.api_route_model.params import FieldSelectorHeader, FilterHeader
-from fastedgy.api_route_model.registry import RouteModelActionOptions, RouteModelOptions, TypeModel
+from fastedgy.api_route_model.registry import RouteModelActionOptions, TypeModel
 from fastedgy.api_route_model.types import ModelItem
 from fastedgy.api_route_model.view_transformer import BaseViewTransformer
 from fastedgy.config import BaseSettings
@@ -26,10 +26,7 @@ class BatchPatchApiRouteAction(BaseApiRouteAction):
     """The same values written to every record of a batch, in one transaction."""
 
     name = "batch_patch"
-
-    @classmethod
-    def should_register(cls, options: RouteModelOptions) -> bool:
-        return bool(options.get(cls.name, options.get("patch", cls.default_options)))
+    inherits = "patch"
 
     @classmethod
     def register_route(cls, router: APIRouter, model_cls: TypeModel, options: RouteModelActionOptions) -> None:

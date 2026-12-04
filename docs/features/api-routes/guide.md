@@ -380,7 +380,7 @@ X-Filter: ["category", "=", 3]
 {"except": [8]}
 ```
 
-A batch names its records by `ids`, or takes every record the `X-Filter` header answers but those of `except`, read as the list route reads them. It is refused whole, nothing written, when a named id is out of reach (404) or when it reaches more records than its bound (422): `ORM_MAX_LIMIT_WRITE` and `ORM_MAX_LIMIT_DELETE`, 10000 by default, 0 for none. `POST` creates one record per item of the body, through the create transformers, bounded by `ORM_MAX_LIMIT_WRITE` too. `POST` and `PATCH` answer the records written, with the fields of `X-Fields`. Disable one with `batch_create=False`, `batch_patch=False` or `batch_delete=False`.
+A batch names its records by `ids`, or takes every record the `X-Filter` header answers but those of `except`, read as the list route reads them. It is refused whole, nothing written, when a named id is out of reach (404) or when it reaches more records than its bound (422): `ORM_MAX_LIMIT_WRITE` and `ORM_MAX_LIMIT_DELETE`, 10000 by default, 0 for none. `POST` creates one record per item of the body, through the create transformers, bounded by `ORM_MAX_LIMIT_WRITE` too. `POST` and `PATCH` answer the records written, with the fields of `X-Fields`. Disable one with `batch_create=False`, `batch_patch=False` or `batch_delete=False`. A batch route takes the `dependencies` the model gives the route of one record (`create`, `patch`, `delete`), unless it names its own.
 
 `POST /api/products/batch/duplicate` creates a copy of each record of a batch through the model's `duplicate()`, the fields declared copyable and the to-many links carried over. It is off unless the model asks for it:
 

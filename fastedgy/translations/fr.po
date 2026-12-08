@@ -351,6 +351,9 @@ msgstr "Le mot de passe doit contenir au moins {length} caractères"
 msgid "Password reset email sent"
 msgstr "Email de réinitialisation du mot de passe envoyé"
 
+msgid "Change password required"
+msgstr "Changement de mot de passe requis"
+
 msgid "Password reset token"
 msgstr "Token de réinitialisation de mot de passe"
 

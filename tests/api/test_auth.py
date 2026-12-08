@@ -280,6 +280,34 @@ async def test_password_reset_flow(setup_http: httpx.AsyncClient) -> None:
     assert (await _login(setup_http, "ivan@example.io", "rotated-horse")).status_code == 200
 
 
+async def _requiring_a_new_password(email: str) -> None:
+    user = await User.query.filter(R("email", "=", email)).get()
+    user.apply_readonly_values({"change_password_required": True})
+    await user.save()
+
+
+async def _requires(email: str) -> bool:
+    return (await User.query.filter(R("email", "=", email)).get()).change_password_required
+
+
+async def test_a_password_reset_clears_the_change_required(setup_http: httpx.AsyncClient) -> None:
+    await _register(setup_http, "liam@example.io")
+    await _requiring_a_new_password("liam@example.io")
+    assert await _requires("liam@example.io") is True
+
+    assert (await _reset(setup_http, "liam@example.io", "rotated-horse")).status_code == 200
+    assert await _requires("liam@example.io") is False
+
+
+async def test_a_password_change_clears_the_change_required(setup_http: httpx.AsyncClient) -> None:
+    await _register(setup_http, "mona@example.io")
+    await _requiring_a_new_password("mona@example.io")
+    access_token = (await _login(setup_http, "mona@example.io")).json()["access_token"]
+
+    assert (await _change(setup_http, access_token, PASSWORD, "updated-horse")).status_code == 200
+    assert await _requires("mona@example.io") is False
+
+
 async def test_a_password_shorter_than_the_minimum_is_refused_everywhere(
     setup_http: httpx.AsyncClient, override_settings: Callable[..., None]
 ) -> None:

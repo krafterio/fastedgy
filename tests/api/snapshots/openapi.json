@@ -8296,6 +8296,11 @@
       "User": {
         "additionalProperties": true,
         "properties": {
+          "change_password_required": {
+            "default": false,
+            "title": "Change Password Required",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",

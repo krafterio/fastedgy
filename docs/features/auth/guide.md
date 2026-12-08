@@ -160,6 +160,8 @@ The account stores the SHA-256 digest of its reset token, never the token itself
 
 `issue_password_reset_token(user, expires_at)` gives such a token for a link the application mails itself, an account it creates for someone for instance: the person chooses the password through the same reset page, and no password travels by email.
 
+`change_password_required`, read-only on the user, says the account still waits for a password of its holder's own: the application sets it on an account it creates with a password nobody knows (`user.apply_readonly_values({"change_password_required": True})`), and a reset or a change of the password clears it. The application reads it to offer the link again, or to send a signed-in holder to the change of their password.
+
 Each of these requests writes only its own columns, the reset token for this one, the password for a reset or a change: whatever another request changed meanwhile, a new password among it, stays as the row has it.
 
 ## Email verification

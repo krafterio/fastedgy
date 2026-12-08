@@ -347,6 +347,9 @@ msgstr "La password deve contenere almeno {length} caratteri"
 msgid "Password reset email sent"
 msgstr "Email di reimpostazione della password inviata"
 
+msgid "Change password required"
+msgstr "Modifica della password obbligatoria"
+
 msgid "Password reset token"
 msgstr "Token di reimpostazione della password"
 

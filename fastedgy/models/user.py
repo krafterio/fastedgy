@@ -39,6 +39,10 @@ class BaseUser(BaseModel):
 
     password: str | None = fields.PasswordField(exclude=True, null=True, label=_ts("Password"))
 
+    change_password_required: bool = fields.BooleanField(
+        default=False, read_only=True, label=_ts("Change password required")
+    )
+
     initials: str | None = fields.ComputedField(
         getter="get_initials", exclude=False, read_only=True, label=_ts("Initials")
     )

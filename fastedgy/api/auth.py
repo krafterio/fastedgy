@@ -232,10 +232,12 @@ async def password_reset(
     values: dict[str, Any] = {"password": password, "reset_pwd_token": None, "reset_pwd_expires_at": None}
 
     proves_email = is_email_verifiable(User) and getattr(user, "email_verified_at", None) is None
+    readonly: dict[str, Any] = {"change_password_required": False}
 
     if proves_email:
-        user.apply_readonly_values({"email_verified_at": datetime.now(UTC)})
+        readonly["email_verified_at"] = datetime.now(UTC)
 
+    user.apply_readonly_values(readonly)
     await user.save(values=values)
 
     if proves_email:
@@ -359,6 +361,7 @@ async def change_password(
         )
 
     password = await hash_password_async(data.new_password)
+    current_user.apply_readonly_values({"change_password_required": False})
     await current_user.save(values={"password": password})
     claims = token_claims(current_user)
 

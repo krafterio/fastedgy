@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from alembic.operations.ops import UpgradeOps
+from alembic.operations.ops import CreateTableOp, DowngradeOps, DropTableOp, UpgradeOps
 from sqlalchemy import Column, Integer, MetaData, Table, Text, cast, exists, func, or_, select
 from sqlalchemy.dialects import postgresql
 
@@ -13,8 +13,46 @@ from fastedgy.app import FastEdgy
 from fastedgy.dependencies import get_service
 from fastedgy.orm import Registry
 from fastedgy.orm.migration import view_model
-from fastedgy.orm.migration.view_model import CreateViewOperation, compare_view, normalize_sql
+from fastedgy.orm.migration.view_model import (
+    CreateViewOperation,
+    DropViewOperation,
+    ReplaceViewOperation,
+    compare_view,
+    normalize_sql,
+    process_view_model_revision_directives,
+)
 from fastedgy.orm.view import create_view
+
+# --- order of the view operations (no database) ----------------------------
+
+
+def test_a_downgrade_drops_a_view_before_the_tables_it_reads() -> None:
+    upgrade = UpgradeOps(
+        ops=[
+            DropViewOperation("old_view", "SELECT 1"),
+            CreateTableOp("items", []),
+            CreateViewOperation("new_view", "SELECT id FROM items"),
+            ReplaceViewOperation("kept_view", "SELECT id FROM items", "SELECT 1"),
+        ]
+    )
+    downgrade = DowngradeOps(ops=[op.reverse() for op in reversed(upgrade.ops)])
+    directive = SimpleNamespace(upgrade_ops=upgrade, downgrade_ops=downgrade)
+
+    process_view_model_revision_directives(None, None, [directive])
+
+    assert [type(op) for op in upgrade.ops] == [
+        DropViewOperation,
+        CreateTableOp,
+        CreateViewOperation,
+        ReplaceViewOperation,
+    ]
+    assert [type(op) for op in downgrade.ops] == [
+        DropViewOperation,
+        ReplaceViewOperation,
+        DropTableOp,
+        CreateViewOperation,
+    ]
+
 
 # --- normalize_sql: parenthesis handling (no database) ---------------------
 

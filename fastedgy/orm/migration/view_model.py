@@ -319,34 +319,35 @@ def process_view_model_revision_directives(context, revision, directives) -> Non
 
 def _reorder_view_model_operations(upgrade_ops: UpgradeOps, reverse: bool = False) -> None:
     """
-    Reorder operations to ensure view operations are in the correct order.
+    Reorder operations so that a view never outlives, nor precedes, the columns it reads.
 
     For upgrade (reverse=False):
     - Drop views at the beginning (before table modifications)
     - Create/Replace views at the end (after table modifications)
 
-    For downgrade (reverse=True):
-    - Create/Replace views at the beginning (before table modifications)
-    - Drop views at the end (after table modifications)
-
-    This prevents errors when views depend on newly created/modified columns.
+    For downgrade (reverse=True), the mirror of the upgrade:
+    - Drop and replace views at the beginning (before the tables they read are reverted)
+    - Create views at the end (after the tables they read are restored)
     """
     drop_views = []
-    create_replace_views = []
+    create_views = []
+    replace_views = []
     other_ops = []
 
     for op in upgrade_ops.ops:
         if isinstance(op, DropViewOperation):
             drop_views.append(op)
-        elif isinstance(op, (CreateViewOperation, ReplaceViewOperation)):
-            create_replace_views.append(op)
+        elif isinstance(op, CreateViewOperation):
+            create_views.append(op)
+        elif isinstance(op, ReplaceViewOperation):
+            replace_views.append(op)
         else:
             other_ops.append(op)
 
     if reverse:
-        upgrade_ops.ops[:] = create_replace_views + other_ops + drop_views
+        upgrade_ops.ops[:] = drop_views + replace_views + other_ops + create_views
     else:
-        upgrade_ops.ops[:] = drop_views + other_ops + create_replace_views
+        upgrade_ops.ops[:] = drop_views + other_ops + create_views + replace_views
 
 
 def _remove_redundant_aliases(match):

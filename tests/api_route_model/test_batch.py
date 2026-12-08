@@ -164,12 +164,15 @@ def test_a_batch_route_keeps_the_dependencies_of_the_action_it_repeats() -> None
     from fastapi import Depends
 
     from fastedgy.api_route_model.actions import BatchCreateApiRouteAction, BatchPatchApiRouteAction
+    from fastedgy.api_route_model.registry import RouteModelOptions
 
     guard = [Depends(lambda: None)]
 
-    assert BatchCreateApiRouteAction.route_options({"create": {"dependencies": guard}}) == {"dependencies": guard}
+    assert BatchCreateApiRouteAction.route_options(RouteModelOptions(create={"dependencies": guard})) == {
+        "dependencies": guard
+    }
     assert BatchCreateApiRouteAction.route_options(
-        {"create": {"dependencies": guard}, "batch_create": {"dependencies": []}}
+        RouteModelOptions(create={"dependencies": guard}, batch_create={"dependencies": []})
     ) == {"dependencies": []}
-    assert BatchCreateApiRouteAction.should_register({"create": {"dependencies": guard}})
-    assert not BatchPatchApiRouteAction.should_register({"patch": False})
+    assert BatchCreateApiRouteAction.should_register(RouteModelOptions(create={"dependencies": guard}))
+    assert not BatchPatchApiRouteAction.should_register(RouteModelOptions(patch=False))

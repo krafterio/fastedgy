@@ -26,6 +26,7 @@ from fastedgy.orm.migration import (
     enable_vector_extension,
     process_translatable_revision_directives,
 )
+from fastedgy.orm.migration.enum import ReplaceEnumOperation
 from fastedgy.orm.migration.translatable import ConvertFromTranslatableOperation, ConvertToTranslatableOperation
 
 
@@ -61,6 +62,31 @@ def test_the_enum_operations_write_their_sql_without_a_database() -> None:
     assert "SET DEFAULT ' || $default$'done'::status$default$" in sql
     assert "DROP TYPE IF EXISTS status_old;" in sql
     assert "DROP TYPE IF EXISTS status;" in sql
+
+
+def test_reversing_an_enum_replacement_maps_back_only_the_values_it_renamed() -> None:
+    upgrade = ReplaceEnumOperation(
+        "status",
+        ["available", "active", "extended"],
+        ["available", "reserved", "active", "renewed", "dropped"],
+        {"reserved": "active", "renewed": "extended", "dropped": None},
+    )
+
+    downgrade = upgrade.reverse()
+
+    assert isinstance(downgrade, ReplaceEnumOperation)
+    assert downgrade.new_values == ["available", "reserved", "active", "renewed", "dropped"]
+    assert downgrade.old_values == ["available", "active", "extended"]
+    assert downgrade.value_mapping == {"extended": "renewed"}
+
+
+def test_reversing_an_enum_replacement_that_only_merges_maps_nothing_back() -> None:
+    upgrade = ReplaceEnumOperation("status", ["draft", "done"], ["draft", "review", "done"], {"review": "draft"})
+
+    downgrade = upgrade.reverse()
+
+    assert isinstance(downgrade, ReplaceEnumOperation)
+    assert downgrade.value_mapping is None
 
 
 def test_the_extensions_write_their_sql_without_a_database() -> None:

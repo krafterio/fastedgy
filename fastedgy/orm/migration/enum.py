@@ -392,18 +392,18 @@ class ReplaceEnumOperation(MigrateOperation):
         )
 
     def reverse(self) -> MigrateOperation:
-        reverse_mapping = None
-        if self.value_mapping:
-            reverse_mapping = {}
-            for k, v in self.value_mapping.items():
-                if v is not None:  # Only reverse non-null mappings
-                    reverse_mapping[v] = k
-                # Null mappings can't be reversed directly
+        # A value merged into one both enums hold is not mapped back: every row of that value would follow it.
+        added = set(self.new_values) - set(self.old_values)
+        removed = set(self.old_values) - set(self.new_values)
+        reverse_mapping: dict[str, str | None] = {}
+        for old, new in (self.value_mapping or {}).items():
+            if new in added and old in removed:
+                reverse_mapping.setdefault(new, old)
         return ReplaceEnumOperation(
             self.enum_name,
             self.old_values,
             self.new_values,
-            reverse_mapping,
+            reverse_mapping or None,
             self.old_defaults,
             self.new_defaults,
         )

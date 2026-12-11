@@ -10,8 +10,8 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import Any, TypeVar, overload
 
-from asyncpg.exceptions import InterfaceError, InternalClientError
-from databasez.sqlalchemy import SQLAlchemyTransaction
+from asyncpg.exceptions import InterfaceError, InternalClientError, InvalidCachedStatementError
+from databasez.sqlalchemy import SQLAlchemyConnection, SQLAlchemyTransaction
 from sqlalchemy import event
 from sqlalchemy.engine import Engine, ExceptionContext
 from sqlalchemy.exc import DBAPIError
@@ -231,6 +231,44 @@ def register_connection_invalidation() -> None:
         event.listen(Engine, "handle_error", invalidate_desynchronized_connection)
 
 
+def is_stale_plan_error(exc: BaseException) -> bool:
+    """Return True when PostgreSQL refused a prepared statement whose result
+    type a migration changed ("cached plan must not change result type").
+
+    Every process still serving while the migration runs meets it, once per
+    statement it had prepared. The statement ran nothing, and the dialect drops
+    its prepared statements as the error comes up: run again, it is prepared
+    against the new schema.
+    """
+    return isinstance(getattr(getattr(exc, "orig", None), "__cause__", None), InvalidCachedStatementError)
+
+
+_vendor_execute_raw = SQLAlchemyConnection.execute_raw
+
+
+async def _execute_raw_replaying_stale_plan(self: SQLAlchemyConnection, stmt: Any, value: Any = None) -> Any:
+    """databasez's ``execute_raw``, run once more on a stale plan outside a
+    transaction, as asyncpg does for its own queries but not for the statements
+    SQLAlchemy prepares. Inside a transaction the error aborted it: the
+    replay is :func:`with_transaction`'s, on the whole unit."""
+    try:
+        return await _vendor_execute_raw(self, stmt, value)
+    except DBAPIError as e:
+        if not is_stale_plan_error(e):
+            raise
+
+        raw = await self.get_raw_connection()
+
+        if raw.driver_connection.is_in_transaction():
+            raise
+
+        return await _vendor_execute_raw(self, stmt, value)
+
+
+def register_stale_plan_replay() -> None:
+    SQLAlchemyConnection.execute_raw = _execute_raw_replaying_stale_plan  # type: ignore[method-assign]
+
+
 def is_serialization_error(exc: BaseException) -> bool:
     """Return True for transient Postgres serialization/deadlock errors.
 
@@ -282,7 +320,8 @@ async def with_transaction(
 ) -> T:
     """Run ``factory()`` inside a database transaction, replaying it on conflict.
 
-    On a transient serialization/deadlock conflict (SQLSTATE 40001/40P01) the
+    On a transient serialization/deadlock conflict (SQLSTATE 40001/40P01), or a
+    plan a migration made stale (:func:`is_stale_plan_error`), the
     **whole callable is replayed** in a fresh transaction (up to ``retries``
     extra attempts, exponential backoff + jitter). Replaying the entire callable
     — not just the failing statement — is what makes the retry correct: every
@@ -369,7 +408,7 @@ async def with_transaction(
                     _after_commit_keys.reset(keys_token)
                     _after_commit_callbacks.reset(callbacks_token)
             except DBAPIError as e:
-                if attempt == retries or not is_serialization_error(e):
+                if attempt == retries or not (is_serialization_error(e) or is_stale_plan_error(e)):
                     raise
                 rolled_back = []
                 _restore_request_state(request_state)
@@ -425,7 +464,9 @@ async def retry_on_serialization(
         try:
             return await op()
         except DBAPIError as e:
-            retryable = is_serialization_error(e) or (retry_on_disconnect and is_disconnect_error(e))
+            retryable = (
+                is_serialization_error(e) or is_stale_plan_error(e) or (retry_on_disconnect and is_disconnect_error(e))
+            )
             if not retryable or attempt == max_attempts - 1:
                 raise
             delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
@@ -516,7 +557,9 @@ __all__ = [
     "is_desynchronized_connection_error",
     "is_disconnect_error",
     "is_serialization_error",
+    "is_stale_plan_error",
     "register_connection_invalidation",
+    "register_stale_plan_replay",
     "retry_on_serialization",
     "track_side_effect",
     "transaction",

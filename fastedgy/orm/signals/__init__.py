@@ -10,12 +10,15 @@ from edgy.core.signals import (
     pre_update,
 )
 
+from .bulk import post_bulk_create, pre_bulk_update
 from .fulltext import register_all_fulltext_signals, register_fulltext_signals
 
 __all__ = [
+    "post_bulk_create",
     "post_delete",
     "post_save",
     "post_update",
+    "pre_bulk_update",
     "pre_delete",
     "pre_save",
     "pre_update",

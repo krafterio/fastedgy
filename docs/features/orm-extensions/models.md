@@ -157,6 +157,32 @@ await WorkspaceUser.query.filter(R("user", "=", user_id)).apply_readonly_values(
 - Like any queryset write, the update is not announced by [`@realtime_model`](../realtime/overview.md).
 - An unknown field name raises `ValueError`.
 
+## Bulk write signals
+
+Edgy sends `post_save` for the records written one by one, and the update and delete signals for a queryset `update()` and `delete()`, with the queryset as `instance` and no `model_instance`. FastEdgy announces the bulk writes Edgy leaves silent:
+
+```python
+from fastedgy.orm.signals import post_bulk_create, pre_bulk_update
+
+
+@post_bulk_create.connect_via(Product)
+async def on_products_created(sender, instance, objs, **kwargs):
+    print(f"{len(objs)} products created")
+
+
+@pre_bulk_update.connect_via(Product)
+async def on_products_updated(sender, instance, objs, fields, **kwargs):
+    print(f"{fields} written on {len(objs)} products")
+```
+
+| Signal | Sent by | `objs` |
+|--------|---------|--------|
+| `post_bulk_create` | `bulk_create()`, and `bulk_get_or_create()` for the records it created | What was handed over, dicts or instances, without their keys |
+| `pre_bulk_update` | `bulk_update()`, before the rows are written | The instances, with their new values |
+
+- `instance` is the queryset: `Model.query` answers for a request, `Model.global_query` for the system.
+- An empty list sends nothing.
+
 ## Automatic API integration
 
 Integrate with FastEdgy's API route generator:

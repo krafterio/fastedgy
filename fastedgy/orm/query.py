@@ -1,7 +1,7 @@
 # Copyright Krafter SAS <developer@krafter.io>
 # MIT License (see LICENSE file).
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self, cast
 
@@ -100,6 +100,42 @@ class QuerySet(BaseQuerySet):
         queryset._readonly_overrides = self._readonly_overrides
 
         return queryset
+
+    async def bulk_create(self, objs: Iterable[dict[str, Any] | Any]) -> None:
+        """``bulk_create``, announced by ``post_bulk_create``: Edgy writes the rows without a signal."""
+        objs = list(objs)
+        await super().bulk_create(objs)
+        await self._announce_bulk_create(objs)
+
+    bulk_insert = bulk_create
+
+    async def bulk_get_or_create(
+        self, objs: Sequence[dict[str, Any] | Any], unique_fields: Iterable[str] | None = None
+    ) -> list[Any]:
+        """``bulk_get_or_create``, announced by ``post_bulk_create`` for the records it created."""
+        records = await super().bulk_get_or_create(objs, unique_fields)
+        await self._announce_bulk_create([record for record in records if not record._db_loaded])
+
+        return records
+
+    bulk_select_or_insert = bulk_get_or_create
+
+    async def bulk_update(self, objs: Sequence[Any], fields: Iterable[str]) -> None:
+        """``bulk_update``, announced by ``pre_bulk_update``: Edgy writes the rows without a signal."""
+        from fastedgy.orm.signals import pre_bulk_update
+
+        objs, fields = list(objs), list(fields)
+
+        if objs and fields:
+            await pre_bulk_update.send_async(self.model_class, instance=self, objs=objs, fields=fields)
+
+        await super().bulk_update(objs, fields)
+
+    async def _announce_bulk_create(self, objs: list[Any]) -> None:
+        from fastedgy.orm.signals import post_bulk_create
+
+        if objs:
+            await post_bulk_create.send_async(self.model_class, instance=self, objs=objs)
 
     def filter(self, *clauses: Any, allow_excluded: bool | None = None, **kwargs: Any) -> QuerySet:
         # Deferred: the filter builder imports this module.

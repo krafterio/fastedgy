@@ -8,7 +8,7 @@ from fastedgy.dependencies import get_service
 from fastedgy.orm import Model
 from fastedgy.orm.fields import CharChoiceField, ChoiceField, ManyToMany
 from fastedgy.orm.filter.expressions import resolve
-from fastedgy.orm.filter.operators import ANY_OPERATORS, get_filter_operators
+from fastedgy.orm.filter.operators import ANY_OPERATORS, READABLE_OPERATOR, get_filter_operators
 from fastedgy.orm.filter.types import (
     And,
     Filter,
@@ -47,6 +47,14 @@ def validate_filters(
                 raise InvalidFilterError(f"Invalid operator {filters.operator} for field {filters.field}")
 
             return _validate_any_rule(model_cls, filters, allow_excluded=allow_excluded, crossed=crossed)
+
+        if filters.operator == READABLE_OPERATOR:
+            reference = model_cls.meta.fields.get(filters.field)
+
+            if not allow_excluded or not getattr(reference, "is_generic_foreign_key", False):
+                raise InvalidFilterError(f"Invalid operator {filters.operator} for field {filters.field}")
+
+            return filters
 
         # The expressions of the value are evaluated here, once per build: a
         # stored `today(-30)` reads the day the filter is applied.

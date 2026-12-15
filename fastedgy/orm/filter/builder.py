@@ -68,6 +68,7 @@ from fastedgy.orm.filter.operators import (
     FILTER_DICT_OPERATORS_SQL,
     FILTER_OPERATORS_SQL,
     FILTER_OPERATORS_SQL_UNPACK,
+    READABLE_OPERATOR,
 )
 from fastedgy.orm.filter.parser import parse_filter_input
 from fastedgy.orm.filter.search_parser import FUZZY_MAX_CORRECTIONS, parse_search_input, search_pieces
@@ -166,6 +167,9 @@ def build_filter_expression(
 
         if filters.operator in ANY_OPERATORS:
             return _build_any_expression(_root_scope(model_cls, confine), filters)
+
+        if filters.operator == READABLE_OPERATOR:
+            return _build_readable_reference(_root_scope(model_cls), filters)
 
         if filters.operator in _FULLTEXT_OPERATORS and "." in field:
             return _build_relation_fulltext_expression(_root_scope(model_cls, confine), filters)
@@ -622,6 +626,37 @@ def _readable_rows(model: Any, table: Any, seen: set[int]) -> Any | None:
     return conditions[0] if len(conditions) == 1 else sa_and(*conditions)
 
 
+def _build_readable_reference(scope: ExistsScope, filters: FilterRule) -> Any:
+    """``is readable``: the record a generic reference points at is one the
+    request may read through this record's own model.
+
+    One EXISTS per target model, on the primary key of the record: a row only
+    meets the one of the model it names. A target read through a reference of
+    its own nests, so references may not come back to a model they left.
+    """
+    reference = cast(Any, scope.model.meta.fields[filters.field])
+    named = scope.table.columns[reference.model_column]
+    pointed = scope.table.columns[reference.id_column]
+    conditions = []
+
+    for name, target in reference.targets().items():
+        walk = RelationWalk(target, seen_tables=set(scope.seen) | {id(scope.model.table)})
+        table = walk.use(target, scope.table)
+        subquery = (
+            sa_select(literal_column("1"))
+            .select_from(table)
+            .where(table.columns[find_primary_key_field(target) or "id"] == pointed)
+        )
+        readable = _readable_rows(target, table, walk.seen_tables)
+
+        if readable is not None:
+            subquery = subquery.where(readable)
+
+        conditions.append(sa_and(named == name, exists(subquery)))
+
+    return sa_or(*conditions)
+
+
 def _workspace_column(model: Any, table: Any) -> Any | None:
     """The column naming the workspace a row belongs to: the key of the workspace
     model itself, the ``workspace`` key of a model holding one."""
@@ -819,6 +854,9 @@ def _build_scoped_expression(scope: ExistsScope, filters: FilterRule | FilterCon
 
     if filters.operator in ANY_OPERATORS:
         return _build_any_expression(scope, filters)
+
+    if filters.operator == READABLE_OPERATOR:
+        return _build_readable_reference(scope, filters)
 
     if filters.operator in _FULLTEXT_OPERATORS:
         if "." in filters.field:

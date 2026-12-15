@@ -28,6 +28,7 @@ from fastedgy.orm.filter.operators import (
     FILTER_OPERATORS_FIELD_MAP,
     FILTER_OPERATORS_SQL,
     FILTER_OPERATORS_SQL_UNPACK,
+    READABLE_OPERATOR,
     FilterConditionType,
     FilterOperator,
     get_filter_operators,
@@ -86,6 +87,7 @@ from fastedgy.orm.filter.validator import (
 __all__ = [
     # Operators
     "ANY_OPERATORS",
+    "READABLE_OPERATOR",
     "FilterOperator",
     "FilterConditionType",
     "FILTER_OPERATORS_SQL",

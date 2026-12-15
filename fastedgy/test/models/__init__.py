@@ -22,6 +22,8 @@ from fastedgy.test.models.global_filter import (
     GfLink,
     GfOwnedMixin,
     GfPrivateDoc,
+    GfRemark,
+    GfReply,
     GfSharedDoc,
 )
 from fastedgy.test.models.login_throttle import LoginThrottle
@@ -100,6 +102,8 @@ __all__ = [
     "GfLink",
     "GfOwnedMixin",
     "GfPrivateDoc",
+    "GfRemark",
+    "GfReply",
     "GfSharedDoc",
     "LoginThrottle",
     "Note",

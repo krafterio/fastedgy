@@ -74,6 +74,8 @@ FilterOperator: TypeAlias = Literal[
     # Relation sub-filter operators
     "any",
     "not any",
+    # Generic reference operator
+    "is readable",
     # Distance operators
     "l1 distance",
     "l1 distance <",
@@ -119,6 +121,10 @@ FilterOperator: TypeAlias = Literal[
 # The relation sub-filter operators: their value is a filter of the model the
 # field reaches, not a value to compare a column with.
 ANY_OPERATORS = frozenset({"any", "not any"})
+
+# The records a generic reference points at, kept when the request may read
+# them. A rule of the system alone: no field offers it to the clients.
+READABLE_OPERATOR = "is readable"
 
 
 FilterConditionType: TypeAlias = Literal[
@@ -727,6 +733,7 @@ __all__ = [
     "FILTER_OPERATORS_SQL",
     "FILTER_OPERATORS_SQL_UNPACK",
     "FilterConditionType",
+    "READABLE_OPERATOR",
     "FilterOperator",
     "get_filter_operators",
 ]

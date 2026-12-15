@@ -108,6 +108,21 @@ The physical columns are hidden by default: filters go through the field name an
 
 Reference values are strict `[model, id]` tuples — `{"model": ..., "id": ...}` objects are rejected. `<field>.$model` resolves on the model column and `<field>.id` on the id column, with the operators of the underlying column types.
 
+### Reading a record along with its reference
+
+`is readable` keeps the rows whose reference points at a record the request may read, through the global filters, the workspace and the access guards of that record's own model. It is written in a [global filter](../query-builder/advanced.md), so that what is said about a record is read by whoever reads the record:
+
+```python
+@global_filter(lambda: R("record", "is readable"))
+class Comment(BaseModel, WorkspaceableMixin):
+    record = fields.GenericForeignKey(to=["Task", "CalendarEvent"], related_name="comments")
+```
+
+- It compiles to one `EXISTS` per target, on the primary key of the record: a row only meets the one of the model it names.
+- A target that has a reference of its own nests: a reaction on a comment on a task is read by whoever reads the task. References that come back to a model they left cannot be compiled.
+- A row without a reference is left out. Keep it with `Or(R("record", "is empty"), R("record", "is readable"))`.
+- It is a rule of the server: `X-Filter` refuses it, and the metadata do not list it.
+
 ## Fields selector
 
 The serialized target is selected through the field name; the `$model` key discriminates the target model:

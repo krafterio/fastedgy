@@ -67,11 +67,35 @@ class GfLink(BaseModel, WorkspaceableMixin):
         tablename = "test_gf_links"
 
 
+@global_filter(lambda: R("about", "is readable"))
+class GfRemark(BaseModel, WorkspaceableMixin):
+    """Read by whoever reads the record it is about."""
+
+    text = fields.CharField(max_length=200)
+    about = fields.GenericForeignKey(to=[GfArticle, GfDraft, GfLink], related_name="remarks", null=True)
+
+    class Meta(BaseModel.Meta):
+        tablename = "test_gf_remarks"
+
+
+@global_filter(lambda: R("about", "is readable"))
+class GfReply(BaseModel, WorkspaceableMixin):
+    """Read by whoever reads the remark it answers, hence the record this one is about."""
+
+    text = fields.CharField(max_length=200)
+    about = fields.GenericForeignKey(to=[GfRemark, GfDraft], null=True)
+
+    class Meta(BaseModel.Meta):
+        tablename = "test_gf_replies"
+
+
 __all__ = [
     "GfArticle",
     "GfDraft",
     "GfLink",
     "GfOwnedMixin",
     "GfPrivateDoc",
+    "GfRemark",
+    "GfReply",
     "GfSharedDoc",
 ]

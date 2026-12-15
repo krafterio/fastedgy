@@ -72,6 +72,36 @@ async def process_user_gallery(user_id: int, tasks: QueuedTasks = Inject(QueuedT
     return {"images_queued": len(user_images)}
 ```
 
+### Pattern 4: Grouping a Burst of Calls
+
+When several calls in a row deserve a single run, such as one notification for a list filled item by item:
+
+```python
+from datetime import timedelta
+
+
+async def notify_items_added(items: list[int], list_id: int):
+    # Runs once, five minutes after the last item
+    return {"list_id": list_id, "count": len(items)}
+
+
+@router.post("/lists/{list_id}/items")
+async def add_item(list_id: int, item_id: int, tasks: QueuedTasks = Inject(QueuedTasks)):
+    await tasks.debounce_task(
+        notify_items_added,
+        name=f"items_added:{list_id}",  # The calls sharing a name are grouped
+        delay=timedelta(minutes=5),
+        items=[item_id],
+        kwargs={"list_id": list_id},
+    )
+
+    return {"added": True}
+```
+
+The first call enqueues the task after the delay. Each call made before it runs adds its `items` to the task and pushes its date back by the whole delay. A task already running takes no more items: the next call opens a new one.
+
+A worker picks up a delayed task when it polls the queue, so it can run up to `QUEUED_TASK_FALLBACK_POLLING_INTERVAL` seconds (30 by default) after its date.
+
 ## Context and Progress Tracking
 
 Track progress within your tasks:

@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import (
     TYPE_CHECKING,
@@ -402,6 +402,67 @@ class QueuedTasks:
         await self.hook_registry.trigger_post_create(task)
 
         return task
+
+    async def debounce_task(
+        self,
+        func: Callable[..., Any],
+        *,
+        name: str,
+        delay: timedelta,
+        items: list[Any],
+        kwargs: dict[str, Any] | None = None,
+        max_retries: int | None = None,
+        channel: str | None = None,
+        priority: int | None = None,
+        auto_remove: bool = False,
+    ) -> int:
+        """
+        Run a function once, `delay` after the last call made under `name`, with the items of every call.
+
+        The first call enqueues the task in the future; a later one adds its items to the pending task and pushes its
+        date back. The function gets them in its `items` keyword argument, beside `kwargs`, where the last call wins.
+        A task already running takes no more items: the call opens the next one. Returns the id of the task.
+        """
+        from sqlalchemy import text
+
+        from fastedgy.orm import with_transaction
+
+        module_name, function_name = _task_reference(func)
+        merge_sql = text(
+            "UPDATE queued_tasks SET "
+            "kwargs = kwargs || CAST(:kwargs AS jsonb) || jsonb_build_object("
+            "'items', COALESCE(kwargs -> 'items', '[]') || CAST(:items AS jsonb)), "
+            "date_enqueued = :run_at, updated_at = NOW() "
+            "WHERE name = :name AND state = 'enqueued' RETURNING id"
+        ).bindparams(name=name, kwargs=json.dumps(kwargs or {}), items=json.dumps(items))
+
+        async def _merge_or_create() -> int:
+            # Nothing is there to lock before the first insert: the advisory
+            # lock keeps two first calls from creating a task each.
+            await self.registry.database.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:name))").bindparams(name=name)
+            )
+            run_at = datetime.now(fastedgy_context.get_timezone()) + delay
+            merged = await self.registry.database.fetch_val(merge_sql.bindparams(run_at=run_at))
+
+            if merged is not None:
+                return merged
+
+            task = await self.create_task(
+                module_name=module_name,
+                function_name=function_name,
+                kwargs={**(kwargs or {}), "items": items},
+                name=name,
+                auto_remove=auto_remove,
+                date_enqueued=run_at,
+                max_retries=max_retries,
+                channel=channel,
+                priority=priority,
+            )
+
+            return task.id or 0
+
+        return await with_transaction(_merge_or_create, isolation_level="READ COMMITTED")
 
     async def create_child_task(
         self,

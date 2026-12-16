@@ -183,7 +183,7 @@ async def on_products_updated(sender, instance, objs, fields, **kwargs):
 - `instance` is the queryset: `Model.query` answers for a request, `Model.global_query` for the system.
 - An empty list sends nothing.
 
-A `pre_delete` handler reads what is deleted with `deleted_values`, which answers for a record deleted on its own, a queryset deleted in bulk and a cascade, where `instance` is the record the cascade comes from:
+A `pre_delete` handler reads what is deleted with `deleted_values`, or `deleted_records` for the whole records, which answer for a record deleted on its own, a queryset deleted in bulk and a cascade, where `instance` is the record the cascade comes from:
 
 ```python
 from fastedgy.orm.signals import deleted_values, pre_delete
@@ -195,7 +195,19 @@ async def on_products_deleted(sender, instance, model_instance=None, **kwargs):
     paths = await deleted_values(instance, model_instance, "image")
 ```
 
-A `post_delete` handler comes too late to read the rows of a bulk delete.
+A `post_delete` handler comes too late to read the rows of a bulk delete: `keep_deleted_records` reads them before they go, and `kept_records` gives them back.
+
+```python
+from fastedgy.orm.signals import keep_deleted_records, kept_records, post_delete
+
+keep_deleted_records(Product)
+
+
+@post_delete.connect_via(Product)
+async def after_products_deleted(sender, instance, model_instance=None, **kwargs):
+    for product in kept_records(instance, model_instance):
+        print(f"{product.name} is gone")
+```
 
 ## Automatic API integration
 

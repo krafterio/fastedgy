@@ -10,7 +10,16 @@ import pytest
 
 from fastedgy.app import FastEdgy
 from fastedgy.orm.filter import R
-from fastedgy.orm.signals import deleted_values, post_bulk_create, pre_bulk_update, pre_delete
+from fastedgy.orm.signals import (
+    deleted_records,
+    deleted_values,
+    keep_deleted_records,
+    kept_records,
+    post_bulk_create,
+    post_delete,
+    pre_bulk_update,
+    pre_delete,
+)
 from fastedgy.test.models.product import Product
 
 ROWS = [{"name": "Chair", "price": "1.00"}, {"name": "Table", "price": "2.00"}]
@@ -73,22 +82,34 @@ async def test_a_bulk_update_is_announced_before_it_is_written(setup_db: FastEdg
     assert (await Product.query.get(id=product.id)).name == "Stool"
 
 
-async def test_the_values_of_the_records_deleted(setup_db: FastEdgy) -> None:
+async def test_a_delete_handler_reads_the_records_deleted(setup_db: FastEdgy) -> None:
     for row in [*ROWS, {"name": "Lamp", "price": "3.00"}]:
         await Product.query.create(**row)
 
-    taken: list[list[Any]] = []
+    before: list[list[Any]] = []
+    after: list[list[Any]] = []
 
     async def on_delete(sender: Any, instance: Any, model_instance: Any = None, **kwargs: Any) -> None:
-        taken.append(sorted(await deleted_values(instance, model_instance, "name")))
+        names = sorted(await deleted_values(instance, model_instance, "name"))
+        assert sorted(one.name for one in await deleted_records(instance, model_instance)) == names
+        before.append(names)
 
+    async def on_deleted(sender: Any, instance: Any, model_instance: Any = None, **kwargs: Any) -> None:
+        after.append(sorted(one.name for one in kept_records(instance, model_instance)))
+
+    keep_deleted_records(Product)
     pre_delete.connect(on_delete, sender=Product)
+    post_delete.connect(on_deleted, sender=Product)
 
     try:
         await (await Product.query.filter(R("name", "=", "Lamp")).get()).delete()
         await Product.query.filter(R("name", "in", ["Chair", "Table"])).delete()
-        await Product.query.filter(R("name", "=", "Lamp")).delete()
+        lamps = Product.query.filter(R("name", "=", "Lamp"))
+        await lamps.delete()
+        await Product.query.create(name="Lamp", price="3.00")
+        await lamps.delete()
     finally:
         pre_delete.disconnect(on_delete, sender=Product)
+        post_delete.disconnect(on_deleted, sender=Product)
 
-    assert taken == [["Lamp"], ["Chair", "Table"], []]
+    assert before == after == [["Lamp"], ["Chair", "Table"], [], ["Lamp"]]

@@ -9,7 +9,7 @@ Edgy sends ``pre_update`` / ``post_update`` and ``pre_delete`` / ``post_delete``
 
 from typing import Any
 
-from edgy.core.signals import Signal
+from edgy.core.signals import Signal, pre_delete
 
 post_bulk_create = Signal()
 """Sent with ``instance``, the queryset, and ``objs``, what was handed to it: the rows are written in one statement that
@@ -33,8 +33,34 @@ async def deleted_values(instance: Any, model_instance: Any, field: str = "id") 
     return [value for value in values if value is not None]
 
 
+async def deleted_records(instance: Any, model_instance: Any) -> list[Any]:
+    """Every record a delete takes, for a ``pre_delete`` handler (see ``deleted_values``). A ``post_delete`` handler
+    reads them with ``kept_records``."""
+    return [model_instance] if model_instance is not None else await instance.all()
+
+
+def keep_deleted_records(*models: Any) -> None:
+    """Read the records a bulk delete of ``models`` takes before they go, for their ``post_delete`` handlers."""
+    for model in models:
+        pre_delete.connect(_keep_records, sender=model)
+
+
+async def _keep_records(sender: Any, instance: Any, model_instance: Any = None, **kwargs: Any) -> None:
+    if model_instance is None:
+        instance._kept_records = await instance.all()
+
+
+def kept_records(instance: Any, model_instance: Any) -> list[Any]:
+    """Every record a delete took, for a ``post_delete`` handler: those of a queryset are only known for the models
+    given to ``keep_deleted_records``."""
+    return [model_instance] if model_instance is not None else getattr(instance, "_kept_records", [])
+
+
 __all__ = [
+    "deleted_records",
     "deleted_values",
+    "keep_deleted_records",
+    "kept_records",
     "post_bulk_create",
     "pre_bulk_update",
 ]

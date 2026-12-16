@@ -119,6 +119,7 @@ class Comment(BaseModel, WorkspaceableMixin):
 ```
 
 - It compiles to one `EXISTS` per target, on the primary key of the record: a row only meets the one of the model it names.
+- A query that names the models it reads, `R("record", "=", ["task", 42])` or `R("record.$model", "in", ["task", "note"])`, on its own or inside an `And`, only gets the `EXISTS` of these. `is readable` has to be the whole rule of its filter for this, not one nested in an `And` or an `Or`.
 - A target that has a reference of its own nests: a reaction on a comment on a task is read by whoever reads the task. References that come back to a model they left cannot be compiled.
 - A row without a reference is left out. Keep it with `Or(R("record", "is empty"), R("record", "is readable"))`.
 - It is a rule of the server: `X-Filter` refuses it, and the metadata do not list it.

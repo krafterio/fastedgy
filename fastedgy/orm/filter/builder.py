@@ -1,8 +1,10 @@
 # Copyright Krafter SAS <developer@krafter.io>
 # MIT License (see LICENSE file).
 
+from collections.abc import Callable, Iterable
+from contextvars import copy_context
 from dataclasses import dataclass, field
-from functools import reduce
+from functools import cache, reduce
 from typing import Any, NamedTuple, cast
 
 from sqlalchemy import (
@@ -44,6 +46,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import CompileError
+from sqlalchemy.sql import operators as sa_operators
+from sqlalchemy.sql.elements import BinaryExpression, BindParameter, BooleanClauseList
 
 from fastedgy.orm import Model
 from fastedgy.orm.fields import (
@@ -626,13 +630,68 @@ def _readable_rows(model: Any, table: Any, seen: set[int]) -> Any | None:
     return conditions[0] if len(conditions) == 1 else sa_and(*conditions)
 
 
-def _build_readable_reference(scope: ExistsScope, filters: FilterRule) -> Any:
+def _named_models(clauses: Iterable[Any], column: Any) -> frozenset[str] | None:
+    """The models that ``column`` names in every row ``clauses`` keep, none when they leave it open."""
+    for clause in clauses:
+        names = None
+        # An AND of several rules is a queryset of its own, passed by the method that builds its condition.
+        nested = getattr(clause, "__self__", None)
+
+        if isinstance(nested, QuerySet):
+            names = _named_models(nested.filter_clauses, column)
+        elif isinstance(clause, BooleanClauseList) and clause.operator is sa_operators.and_:
+            names = _named_models(clause.clauses, column)
+        elif (
+            isinstance(clause, BinaryExpression)
+            and clause.left is column
+            and isinstance(clause.right, BindParameter)
+            and clause.operator in (sa_operators.eq, sa_operators.in_op)
+        ):
+            value: Any = clause.right.value
+            names = frozenset(value if clause.operator is sa_operators.in_op else [value])
+
+        if names is not None:
+            return names
+
+    return None
+
+
+def _defer_readable_reference(model_cls: Any, filters: FilterRule) -> Callable[[Any, Any], Any]:
+    """``is readable`` as a whole filter, compiled when the query runs: the
+    queryset then holds its other conditions, and the list of what is said about
+    one record only asks the rules of the model of this record.
+
+    It answers for the request the filter was put on, whatever the context
+    became since. The count and the page of a list share what it compiled."""
+    from fastedgy.orm.transaction import _restore_request_state, _snapshot_request_state
+
+    column = model_cls.table.columns[model_cls.meta.fields[filters.field].model_column]
+    context, state = copy_context(), _snapshot_request_state()
+
+    @cache
+    def build(names: frozenset[str] | None) -> Any:
+        current = _snapshot_request_state()
+        _restore_request_state(state)
+
+        try:
+            return _build_readable_reference(_root_scope(model_cls), filters, names)
+        finally:
+            _restore_request_state(current)
+
+    def clause(queryset: Any, _tables_and_models: Any) -> Any:
+        return context.run(build, _named_models(queryset.filter_clauses, column))
+
+    return clause
+
+
+def _build_readable_reference(scope: ExistsScope, filters: FilterRule, names: frozenset[str] | None = None) -> Any:
     """``is readable``: the record a generic reference points at is one the
     request may read through this record's own model.
 
     One EXISTS per target model, on the primary key of the record: a row only
     meets the one of the model it names. A target read through a reference of
     its own nests, so references may not come back to a model they left.
+    ``names`` are the only models the rows may name, when the query tells it.
     """
     reference = cast(Any, scope.model.meta.fields[filters.field])
     named = scope.table.columns[reference.model_column]
@@ -640,6 +699,9 @@ def _build_readable_reference(scope: ExistsScope, filters: FilterRule) -> Any:
     conditions = []
 
     for name, target in reference.targets().items():
+        if names is not None and name not in names:
+            continue
+
         walk = RelationWalk(target, seen_tables=set(scope.seen) | {id(scope.model.table)})
         table = walk.use(target, scope.table)
         subquery = (
@@ -654,7 +716,7 @@ def _build_readable_reference(scope: ExistsScope, filters: FilterRule) -> Any:
 
         conditions.append(sa_and(named == name, exists(subquery)))
 
-    return sa_or(*conditions)
+    return sa_or(sa_false(), *conditions)
 
 
 def _workspace_column(model: Any, table: Any) -> Any | None:
@@ -979,6 +1041,9 @@ def filter_query[Q: (QuerySet, BaseManager)](
                 return cast(Q, built.filter({f"{primary_key}__is": None}))
 
         raise
+
+    if isinstance(filters, FilterRule) and filters.operator == READABLE_OPERATOR:
+        return cast(Q, built.filter(_defer_readable_reference(built.model_class, filters)))
 
     confine = not allow_excluded and _confines_relation_paths(query)
     expression = build_filter_expression(built.model_class, filters, confine)

@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 
+from fastedgy import context
 from fastedgy.app import FastEdgy
 from fastedgy.dependencies import get_service
 from fastedgy.orm.access_guard import AccessDeniedError, ModelAccessGuardRegistry, ModelAction
-from fastedgy.orm.filter import InvalidFilterError, Or, R, get_filter_operators
+from fastedgy.orm.filter import And, InvalidFilterError, Or, R, get_filter_operators
 from fastedgy.test.factories import create_user, create_workspace
 from fastedgy.test.models.global_filter import GfArticle, GfDraft, GfLink, GfRemark, GfReply
 
@@ -131,3 +132,48 @@ async def test_the_rule_is_one_of_the_system_on_a_generic_reference(setup_db: Fa
         GfRemark.query.filter(R("text", "is readable"), allow_excluded=True)
 
     assert "is readable" not in get_filter_operators(GfRemark.meta.fields["about"])
+
+
+async def _models_asked(query: Any) -> set[str]:
+    """The target models the rules of which a query asks."""
+    sql = str(await query.as_select())
+
+    return {model for model in ("articles", "drafts", "links") if f"FROM test_gf_{model}" in sql}
+
+
+async def test_only_the_models_a_query_names_are_asked(setup_db: FastEdgy) -> None:
+    acme, ada, bob = await _remarks()
+    draft = (await GfDraft.global_query.all())[0]
+
+    with acting_as(acme, bob):
+        for rule, asked in (
+            (R("about.$model", "=", "gf_article"), {"articles"}),
+            (R("about.$model", "in", ["gf_article", "gf_link"]), {"articles", "links"}),
+            (And(R("text", "is not empty"), And(R("about.$model", "=", "gf_link"))), {"links"}),
+            (R("about", "=", ["gf_draft", draft.id]), {"drafts"}),
+            (Or(R("about.$model", "=", "gf_link"), R("text", "=", "article")), {"articles", "drafts", "links"}),
+            (R("about.$model", "!=", "gf_link"), {"articles", "drafts", "links"}),
+        ):
+            assert await _models_asked(GfRemark.query.filter(rule)) == asked
+
+        assert await _texts(GfRemark.query.filter(R("about.$model", "=", "gf_article"))) == ["article"]
+        assert await _texts(GfRemark.query.filter(R("about", "=", ["gf_draft", draft.id]))) == []
+
+    with acting_as(acme, ada):
+        assert await _texts(GfRemark.query.filter(R("about", "=", ["gf_draft", draft.id]))) == ["draft"]
+
+
+async def test_a_query_answers_for_the_request_it_was_built_in(setup_db: FastEdgy) -> None:
+    acme, ada, bob = await _remarks()
+
+    with acting_as(acme, bob):
+        of_bob = GfRemark.query.filter(R("text", "is not empty"))
+        context.set_user(ada)
+        assert await _texts(of_bob) == ["article", "link"]
+        assert context.get_user() is ada
+
+    with acting_as(acme, bob):
+        of_bob = GfRemark.query.filter(R("text", "is not empty"))
+
+    with acting_as(acme, ada):
+        assert await _texts(of_bob) == ["article", "link"]

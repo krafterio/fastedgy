@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 
 from fastedgy.app import FastEdgy
-from fastedgy.orm.signals import post_bulk_create, pre_bulk_update
+from fastedgy.orm.filter import R
+from fastedgy.orm.signals import deleted_values, post_bulk_create, pre_bulk_update, pre_delete
 from fastedgy.test.models.product import Product
 
 ROWS = [{"name": "Chair", "price": "1.00"}, {"name": "Table", "price": "2.00"}]
@@ -70,3 +71,24 @@ async def test_a_bulk_update_is_announced_before_it_is_written(setup_db: FastEdg
     assert (kind, details["objs"], details["fields"]) == ("update", [product], ["name"])
     assert details["stored"] == {product.id: "Chair"}
     assert (await Product.query.get(id=product.id)).name == "Stool"
+
+
+async def test_the_values_of_the_records_deleted(setup_db: FastEdgy) -> None:
+    for row in [*ROWS, {"name": "Lamp", "price": "3.00"}]:
+        await Product.query.create(**row)
+
+    taken: list[list[Any]] = []
+
+    async def on_delete(sender: Any, instance: Any, model_instance: Any = None, **kwargs: Any) -> None:
+        taken.append(sorted(await deleted_values(instance, model_instance, "name")))
+
+    pre_delete.connect(on_delete, sender=Product)
+
+    try:
+        await (await Product.query.filter(R("name", "=", "Lamp")).get()).delete()
+        await Product.query.filter(R("name", "in", ["Chair", "Table"])).delete()
+        await Product.query.filter(R("name", "=", "Lamp")).delete()
+    finally:
+        pre_delete.disconnect(on_delete, sender=Product)
+
+    assert taken == [["Lamp"], ["Chair", "Table"], []]

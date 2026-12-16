@@ -183,6 +183,20 @@ async def on_products_updated(sender, instance, objs, fields, **kwargs):
 - `instance` is the queryset: `Model.query` answers for a request, `Model.global_query` for the system.
 - An empty list sends nothing.
 
+A `pre_delete` handler reads what is deleted with `deleted_values`, which answers for a record deleted on its own, a queryset deleted in bulk and a cascade, where `instance` is the record the cascade comes from:
+
+```python
+from fastedgy.orm.signals import deleted_values, pre_delete
+
+
+@pre_delete.connect_via(Product)
+async def on_products_deleted(sender, instance, model_instance=None, **kwargs):
+    ids = await deleted_values(instance, model_instance)
+    paths = await deleted_values(instance, model_instance, "image")
+```
+
+A `post_delete` handler comes too late to read the rows of a bulk delete.
+
 ## Automatic API integration
 
 Integrate with FastEdgy's API route generator:

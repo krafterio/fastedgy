@@ -136,12 +136,17 @@ class GenericRelation:
             generic_field.id_column: getattr(self.instance, "id", None),
         }
 
-    @property
-    def queryset(self) -> Any:
+    def _build_queryset(self) -> Any:
         return self.field.related_from.query.filter(**self._link_values())
 
+    @property
+    def queryset(self) -> Any:
+        return self._build_queryset()
+
     def __getattr__(self, item: str) -> Any:
-        return getattr(self.queryset, item)
+        # Through the property, an AttributeError raised while building the
+        # queryset would come back here, and loop instead of being raised.
+        return getattr(self._build_queryset(), item)
 
     async def add(self, child: Any) -> Any:
         for column_name, column_value in self._link_values().items():
@@ -260,6 +265,7 @@ class GenericForeignKey(BaseField):
         self._model_field_kwargs = model_field_kwargs or {}
         self._id_field_kwargs = id_field_kwargs or {}
         self._targets_cache: dict[str, type] | None = None
+        self._targets_owner: type | None = None
         self.relation_nullable = bool(kwargs.get("null", False))
 
         kwargs.setdefault("exclude", True)
@@ -279,8 +285,12 @@ class GenericForeignKey(BaseField):
         return self._id_column_option or f"{self.name}_id"
 
     def targets(self) -> dict[str, type]:
-        if self._targets_cache is not None and not callable(self.to):
-            return self._targets_cache
+        # A model extending another one receives a copy of its field, resolved
+        # or not: what was resolved for the parent says nothing for the child.
+        cached = self._targets_cache if self._targets_owner is self.owner else None
+
+        if cached is not None and not callable(self.to):
+            return cached
 
         source = self.to() if callable(self.to) else self.to
         resolved: dict[str, type] = {}
@@ -294,10 +304,11 @@ class GenericForeignKey(BaseField):
 
         # A callable source is a living registry: never freeze it, so targets
         # registered after the first resolution still join the relation.
-        if self._targets_cache is None or set(resolved) != set(self._targets_cache):
+        if cached is None or set(resolved) != set(cached):
             self._install_inverse_relations(resolved)
 
         self._targets_cache = resolved
+        self._targets_owner = self.owner
         return resolved
 
     def _install_inverse_relations(self, targets: dict[str, type]) -> None:
@@ -308,6 +319,10 @@ class GenericForeignKey(BaseField):
             existing = target_cls.meta.fields.get(self.related_name)
             if existing is not None:
                 if getattr(existing, "is_generic_related", False):
+                    # An abstract model resolves the reference it declares before
+                    # the model extending it, and has no rows to read.
+                    if existing.related_from.meta.abstract and issubclass(self.owner, existing.related_from):
+                        existing.related_from = self.owner
                     continue
                 raise ValueError(
                     f"GenericForeignKey '{self.name}': related_name '{self.related_name}' "

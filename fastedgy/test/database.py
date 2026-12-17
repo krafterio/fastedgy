@@ -247,13 +247,17 @@ async def truncate_all_tables() -> None:
     # foreign keys, which breaks ``metadata.sorted_tables``. ``TRUNCATE … CASCADE``
     # over the actual tables sidesteps that and resets identities.
     from fastedgy.dependencies import get_service
-    from fastedgy.orm import Registry, drain_signal_side_effects
+    from fastedgy.orm import Registry
     from fastedgy.orm.extra_fields import invalidate_workspace_extra_fields
+    from fastedgy.queued_task.logging import QueuedTaskLogger
+    from fastedgy.test.factories import settle_queued_tasks
 
-    # What the previous test committed may still be writing its side effects
-    # on the loop the runner shares: a TRUNCATE taken under one of them waits
-    # on its lock while it waits on the TRUNCATE's, and Postgres kills one.
-    await drain_signal_side_effects()
+    # What the previous test left may still be writing on the loop the runner
+    # shares: the side effects of its commits, the tasks they queued, the logs
+    # of the tasks it ran. A TRUNCATE taken under one of them waits on its lock
+    # while it waits on the TRUNCATE's, and Postgres kills one.
+    await settle_queued_tasks()
+    await QueuedTaskLogger.drain_pending_db_logs()
 
     registry = get_service(Registry)
     rows = await registry.database.fetch_all(

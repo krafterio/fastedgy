@@ -19,3 +19,36 @@ async def test_emptying_the_database_waits_for_the_side_effects_still_running(se
     await truncate_all_tables()
 
     assert finished == [True]
+
+
+async def test_emptying_the_database_waits_for_the_logs_the_tasks_are_still_writing(setup_db: FastEdgy) -> None:
+    from fastedgy.queued_task.logging import QueuedTaskLogger
+
+    finished: list[bool] = []
+
+    async def late() -> None:
+        await asyncio.sleep(0.05)
+        finished.append(True)
+
+    write = asyncio.get_running_loop().create_task(late())
+    QueuedTaskLogger._pending_db_logs.add(write)
+    write.add_done_callback(QueuedTaskLogger._pending_db_logs.discard)
+    await truncate_all_tables()
+
+    assert finished == [True]
+
+
+async def test_emptying_the_database_waits_for_the_tasks_the_queue_is_still_writing(setup_db: FastEdgy) -> None:
+    from fastedgy.dependencies import get_service
+    from fastedgy.queued_task import QueuedTasks
+
+    finished: list[bool] = []
+
+    async def late() -> None:
+        await asyncio.sleep(0.05)
+        finished.append(True)
+
+    get_service(QueuedTasks)._creation_task = asyncio.get_running_loop().create_task(late())
+    await truncate_all_tables()
+
+    assert finished == [True]

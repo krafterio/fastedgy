@@ -1,6 +1,7 @@
 # Copyright Krafter SAS <developer@krafter.io>
 # MIT License (see LICENSE file).
 
+import ast
 import importlib.util
 import os
 import re
@@ -13,6 +14,24 @@ from babel.messages.pofile import read_po, write_po
 
 from fastedgy import context
 from fastedgy.config import BaseSettings
+
+TRANSLATORS = {"_", "_t", "_ts"}
+
+
+def _messages_of(source: str) -> set[str]:
+    """The literal message of each `_()`, `_t()` and `_ts()` call of a module, as Python reads it: its escapes resolved
+    and its adjacent literals joined."""
+    return {
+        node.args[0].value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in TRANSLATORS
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+        and node.args[0].value
+    }
 
 
 @dataclass
@@ -204,11 +223,6 @@ class I18nExtractor:
         """Extract translatable messages from Python files."""
         messages = set()
 
-        # A literal of _ts(), _t() or _() holds the quote it is not delimited by: "n'est", '"bonjour"'.
-        patterns = [
-            r"""(?<!\w)_(?:ts|t)?\s*\(\s*(?:"((?:[^"\\\n]|\\.)+)"|'((?:[^'\\\n]|\\.)+)')\s*[,\)]""",
-        ]
-
         for root, dirs, files in os.walk(server_path):
             dirs[:] = [d for d in dirs if not d.startswith((".", "__pycache__"))]
 
@@ -217,11 +231,7 @@ class I18nExtractor:
                     filepath = os.path.join(root, file)
                     try:
                         with open(filepath, "r", encoding="utf-8") as f:
-                            content = f.read()
-
-                        for pattern in patterns:
-                            for double, single in re.findall(pattern, content):
-                                messages.add(re.sub(r"\\([\"'\\])", r"\1", double or single))
+                            messages |= _messages_of(f.read())
 
                     except Exception:
                         continue

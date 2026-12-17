@@ -858,3 +858,6 @@ msgstr "Der Stapel umfasst {count} Datensätze von {model_name}, mehr als das Li
 
 msgid "A task cannot go from {previous} to {state}"
 msgstr "Eine Aufgabe kann nicht von {previous} zu {state} wechseln"
+
+msgid "The accepted values, for a field of type \"List of values\". Ignored elsewhere. Either strings, [\"Seed\", \"Series A\"], or objects carrying a colour index: [{\"value\": \"Seed\", \"color\": 3}]. The colour is optional, but it is optional for the whole list: a half-coloured list is refused."
+msgstr "Die zulässigen Werte für ein Feld vom Typ „Werteliste“. Andernorts ignoriert. Entweder Texte, [\"Seed\", \"Series A\"], oder Objekte mit einem Farbindex: [{\"value\": \"Seed\", \"color\": 3}]. Die Farbe ist optional, aber nur für die ganze Liste: Eine halb gefärbte Liste wird abgelehnt."

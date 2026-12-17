@@ -78,3 +78,17 @@ def test_a_message_keeps_the_apostrophes_and_quotes_its_other_delimiter_holds(tm
     messages = I18nExtractor.__new__(I18nExtractor)._extract_messages(str(tmp_path))
 
     assert messages == {"Ce lien n'est plus valide", 'Il dit "bonjour"', "L'objet est requis", "Plain"}
+
+
+def test_a_message_is_read_as_python_reads_it(tmp_path: Path) -> None:
+    (tmp_path / "views.py").write_text(
+        '_ts(\n    "Ton paiement n\'a pas abouti. "\n    "Mets-le à jour.",\n)\n'
+        '_ts("Partagé\\n{note}", note=1)\n'
+        '_t(f"{name}")\n'
+        "_t(label)\n",
+        encoding="utf-8",
+    )
+
+    messages = I18nExtractor.__new__(I18nExtractor)._extract_messages(str(tmp_path))
+
+    assert messages == {"Ton paiement n'a pas abouti. Mets-le à jour.", "Partagé\n{note}"}

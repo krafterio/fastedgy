@@ -858,3 +858,6 @@ msgstr "El lote abarca {count} registros de {model_name}, por encima del límite
 
 msgid "A task cannot go from {previous} to {state}"
 msgstr "Una tarea no puede pasar de {previous} a {state}"
+
+msgid "The accepted values, for a field of type \"List of values\". Ignored elsewhere. Either strings, [\"Seed\", \"Series A\"], or objects carrying a colour index: [{\"value\": \"Seed\", \"color\": 3}]. The colour is optional, but it is optional for the whole list: a half-coloured list is refused."
+msgstr "Los valores aceptados, para un campo de tipo «Lista de valores». Se ignora en los demás. O bien textos, [\"Seed\", \"Series A\"], o bien objetos con un índice de color: [{\"value\": \"Seed\", \"color\": 3}]. El color es opcional, pero para toda la lista: una lista coloreada a medias se rechaza."

@@ -140,7 +140,19 @@ def can_read_rows(model_cls: Any, map_fields: dict[str, Any]) -> bool:
         if getattr(field, "exclude", False) or getattr(field, "secret", False):
             return False
 
+        if _serialized_by_model(model_cls, field_name):
+            return False
+
     return True
+
+
+def _serialized_by_model(model_cls: Any, field_name: str) -> bool:
+    """Whether the model turns the value of this field into another one when it dumps it: a row only carries the
+    stored value."""
+    decorators = getattr(model_cls, "__pydantic_decorators__", None)
+    serializers = decorators.field_serializers.values() if decorators is not None else ()
+
+    return any(field_name in serializer.info.fields or "*" in serializer.info.fields for serializer in serializers)
 
 
 def can_read_paths(model_cls: Any, paths: Iterable[str]) -> bool:

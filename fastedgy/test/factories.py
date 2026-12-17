@@ -135,26 +135,33 @@ async def create_product(name: str = "Laptop", price: str = "999.00", **extra):
     return product
 
 
+async def settle_queued_tasks() -> None:
+    """Wait for the side effects of the last commits and for the queue to write the tasks they added."""
+    from fastedgy.dependencies import get_service
+    from fastedgy.orm.transaction import drain_signal_side_effects
+    from fastedgy.queued_task import QueuedTasks
+
+    await drain_signal_side_effects()
+    queue = get_service(QueuedTasks)
+
+    while (creation := queue._creation_task) is not None and not creation.done():
+        await creation
+
+
 async def run_queued_tasks(rounds: int = 10) -> int:
     """Run the tasks waiting in the queue as a worker does, those they queue in turn included, once the side effects
     of the last commits have queued theirs. Returns how many ran."""
     from fastedgy.dependencies import get_service
     from fastedgy.orm import Registry
     from fastedgy.orm.filter import R
-    from fastedgy.orm.transaction import drain_signal_side_effects
-    from fastedgy.queued_task import QueuedTasks, QueuedTaskState
+    from fastedgy.queued_task import QueuedTaskState
     from fastedgy.queued_task.services.queue_worker import QueueWorker
 
-    queue = get_service(QueuedTasks)
     task_cls: Any = get_service(Registry).get_model("QueuedTask")
     ran = 0
 
     for _ in range(rounds):
-        await drain_signal_side_effects()
-
-        while (creation := queue._creation_task) is not None and not creation.done():
-            await creation
-
+        await settle_queued_tasks()
         tasks = await task_cls.global_query.filter(R("state", "=", QueuedTaskState.enqueued)).order_by("id").all()
 
         if not tasks:
@@ -186,6 +193,7 @@ def authenticate(client: httpx.AsyncClient, user) -> httpx.AsyncClient:
 
 __all__ = [
     "run_queued_tasks",
+    "settle_queued_tasks",
     "auth_token",
     "authenticate",
     "create_category",

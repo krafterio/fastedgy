@@ -241,11 +241,36 @@ def ensure_template_database(shared_dir: Path | None, worker_id: str, storage_te
         os.close(fd)
 
 
+# The sequences of the columns of the tables, restarted once they handed out a value.
+_RESTART_USED_SEQUENCES = """
+SELECT setval(seq.seqrelid::regclass, seq.seqstart, false)
+FROM pg_sequence seq
+JOIN pg_depend dep ON dep.objid = seq.seqrelid
+    AND dep.classid = 'pg_class'::regclass
+    AND dep.refclassid = 'pg_class'::regclass
+    AND dep.deptype IN ('a', 'i')
+JOIN pg_class tab ON tab.oid = dep.refobjid
+JOIN pg_namespace ns ON ns.oid = tab.relnamespace
+WHERE ns.nspname = 'public'
+    AND tab.relname <> 'alembic_version'
+    AND pg_sequence_last_value(seq.seqrelid) IS NOT NULL
+"""
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 async def truncate_all_tables() -> None:
     # Driven by the live database catalog rather than the ORM metadata: a real
     # app may spread tables across several metadata groups with cross-group
-    # foreign keys, which breaks ``metadata.sorted_tables``. ``TRUNCATE … CASCADE``
-    # over the actual tables sidesteps that and resets identities.
+    # foreign keys, which breaks ``metadata.sorted_tables``.
+    #
+    # Only the tables holding rows are emptied, by a DELETE rather than a
+    # TRUNCATE: a TRUNCATE gives every table and index a new file, thousands per
+    # test, which every checkpoint then syncs and the DROP DATABASE of the end of
+    # the session waits for. One statement deletes them all, so the foreign keys
+    # are checked once every row is gone, whatever their order.
     from fastedgy.dependencies import get_service
     from fastedgy.orm import Registry
     from fastedgy.orm.extra_fields import invalidate_workspace_extra_fields
@@ -254,8 +279,8 @@ async def truncate_all_tables() -> None:
 
     # What the previous test left may still be writing on the loop the runner
     # shares: the side effects of its commits, the tasks they queued, the logs
-    # of the tasks it ran. A TRUNCATE taken under one of them waits on its lock
-    # while it waits on the TRUNCATE's, and Postgres kills one.
+    # of the tasks it ran. Emptied under one of them, a table is locked by both
+    # sides at once, and Postgres kills one.
     await settle_queued_tasks()
     await QueuedTaskLogger.drain_pending_db_logs()
 
@@ -268,8 +293,17 @@ async def truncate_all_tables() -> None:
     if not tables:
         return
 
-    quoted = ", ".join(f'"{name}"' for name in tables)
-    await registry.database.execute(f"TRUNCATE {quoted} RESTART IDENTITY CASCADE")
+    filled = await registry.database.fetch_all(
+        " UNION ALL ".join(
+            f"SELECT {index} WHERE EXISTS (SELECT 1 FROM {_quote(name)})" for index, name in enumerate(tables)
+        )
+    )
+
+    if filled:
+        deletes = ", ".join(f"d{row[0]} AS (DELETE FROM {_quote(tables[row[0]])})" for row in filled)
+        await registry.database.execute(f"WITH {deletes} SELECT 1")
+
+    await registry.database.fetch_all(_RESTART_USED_SEQUENCES)
 
     # What a worker read for a workspace outlives the rows it read: emptied
     # with them, or the next test would be served the previous one's fields.

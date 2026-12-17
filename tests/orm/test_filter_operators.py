@@ -76,3 +76,17 @@ def test_a_big_or_small_integer_value_is_read_as_an_integer() -> None:
 
     assert _convert_value_by_field_type(Attachment, "size_bytes", "12") == 12
     assert _convert_value_by_field_type(Attachment, "depth", ["1", "2"]) == [1, 2]
+
+
+def test_a_time_value_is_read_as_a_time() -> None:
+    """asyncpg binds a time parameter from a time only: sent as text, every filter
+    on a time field failed at query time."""
+    from datetime import time
+    from types import SimpleNamespace
+
+    from fastedgy.orm.filter.builder import _convert_value_by_field_type
+
+    model = cast(Any, SimpleNamespace(meta=SimpleNamespace(fields={"reminder_time": fields.TimeField()})))
+
+    assert _convert_value_by_field_type(model, "reminder_time", "12:00:00") == time(12)
+    assert _convert_value_by_field_type(model, "reminder_time", ["08:30", "12:00"]) == [time(8, 30), time(12)]

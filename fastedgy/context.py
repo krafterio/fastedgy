@@ -55,6 +55,7 @@ def get_timezone() -> ZoneInfo:
 
 
 _locale: ContextVar[str | None] = ContextVar("context_locale", default=None)
+_scoped_locale: ContextVar[str | None] = ContextVar("context_scoped_locale", default=None)
 
 
 def set_locale(locale: str | None) -> None:
@@ -77,19 +78,19 @@ def locale(code: str) -> Generator[None]:
             product.name = "Chaise"
             await product.save()
     """
-    token = _locale.set(code)
+    token = _scoped_locale.set(code)
 
     try:
         yield
     finally:
-        _locale.reset(token)
+        _scoped_locale.reset(token)
 
 
 def get_locale() -> str:
     from fastedgy.config import BaseSettings
     from fastedgy.dependencies import get_service
 
-    scoped = _locale.get()
+    scoped = _scoped_locale.get()
 
     if scoped:
         return scoped
@@ -99,7 +100,8 @@ def get_locale() -> str:
     if req and getattr(req.state, "locale", None):
         return req.state.locale
 
-    return get_service(BaseSettings).fallback_locale
+    # Set outside a request, it yields to the requests made within its context: a test calling the app in process.
+    return _locale.get() or get_service(BaseSettings).fallback_locale
 
 
 def get_fallback_locale() -> str:

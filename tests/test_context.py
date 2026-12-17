@@ -47,3 +47,15 @@ async def test_a_locale_set_outside_a_request_holds_for_the_context(setup_app: F
     context.set_locale(None)
 
     assert context.get_locale() == context.get_fallback_locale()
+
+
+async def test_a_locale_set_outside_a_request_yields_to_a_request_made_in_its_context(setup_app: FastEdgy) -> None:
+    """A test sets the locale of the services it calls, and calls the app in process: each request keeps its own."""
+    context.set_locale("locale-of-the-context")
+
+    with use_request(locale="locale-of-the-request"):
+        assert context.get_locale() == "locale-of-the-request"
+
+    assert context.get_locale() == "locale-of-the-context"
+
+    context.set_locale(None)

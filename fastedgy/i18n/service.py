@@ -16,6 +16,12 @@ from fastedgy.dependencies import Inject, get_service, has_service
 logger = logging.getLogger("fastedgy.i18n")
 
 
+def rendered(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a message, a translatable one rendered in the locale of the message: `format` would read the
+    text it was created with."""
+    return {key: value.render() if isinstance(value, TranslatableString) else value for key, value in kwargs.items()}
+
+
 class TranslatableString(str):
     message: str
     kwargs: dict[str, Any]
@@ -31,12 +37,12 @@ class TranslatableString(str):
 
         try:
             if not has_service(BaseSettings):
-                return self.message.format(**self.kwargs) if self.kwargs else self.message
+                return self.message.format(**rendered(self.kwargs)) if self.kwargs else self.message
 
             return get_service(I18n).translate(self.message, **self.kwargs)
         except Exception:
             try:
-                return self.message.format(**self.kwargs) if self.kwargs else self.message
+                return self.message.format(**rendered(self.kwargs)) if self.kwargs else self.message
             except KeyError:
                 return self.message
 
@@ -82,6 +88,7 @@ class I18n:
         """Translate a message with the catalogs of its owner, the application first, then the packages."""
         current = get_locale()
         paths, source = self._owner(message, current)
+        kwargs = rendered(kwargs)
 
         for locale in self._locale_chain(current, source):
             translated = self._translate_in(locale, message, paths, **kwargs)

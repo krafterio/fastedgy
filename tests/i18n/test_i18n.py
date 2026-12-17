@@ -37,6 +37,16 @@ async def test_renders_french_labels_and_parametrized_messages(setup_db: FastEdg
         )
 
 
+async def test_a_translatable_argument_is_rendered_in_the_locale_of_its_message(setup_db: FastEdgy) -> None:
+    message = _ts("Model {model_name} not found", model_name=_ts("User"))
+
+    with use_request(locale="fr"):
+        assert str(message) == "Modèle Utilisateur introuvable"
+
+    with use_request(locale="en"):
+        assert str(message) == "Model User not found"
+
+
 async def test_a_missing_translation_is_looked_up_in_the_fallback_locale(
     setup_db: FastEdgy, override_settings: Callable[..., None]
 ) -> None:

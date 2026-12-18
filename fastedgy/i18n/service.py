@@ -133,6 +133,18 @@ class I18n:
 
         return application
 
+    def locales_of(self, message: str) -> list[str]:
+        """The locales a message is written in: the source locale of its owner, then every locale translating it."""
+        paths, source = self._owner(message, get_locale())
+        translated = (
+            locale
+            for path in paths
+            for locale, catalog in self._catalogs.get(path, {}).items()
+            if message in catalog and bool(catalog[message].string)
+        )
+
+        return list(dict.fromkeys([source, *translated]))
+
     def _translates(self, path: str, message: str) -> bool:
         return any(
             message in catalog and bool(catalog[message].string) for catalog in self._catalogs.get(path, {}).values()

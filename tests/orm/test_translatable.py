@@ -137,6 +137,12 @@ async def test_a_message_to_translate_writes_every_locale_it_is_translated_in(
     assert await read_translations(course, "title") == {"en": "User", "fr": "Utilisateur"}
 
 
+async def test_a_message_translated_by_its_own_text_writes_that_locale(setup_db: FastEdgy) -> None:
+    course = await _create(_ts("Info"))
+
+    assert await read_translations(course, "title") == {"en": "Info", "fr": "Info", "de": "Info"}
+
+
 async def test_translations_keyed_by_locale_set_each_of_them(setup_db: FastEdgy) -> None:
     course = await _create({"fr": "Chaise", "de": "Stuhl"})
 

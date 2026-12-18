@@ -213,10 +213,11 @@ class Translatable(TypeDecorator[Any]):
 
 
 def translations_of(message: TranslatableString) -> dict[str, str]:
-    """The text of a message in every available locale it is translated in, the source one always."""
+    """The text of a message in every available locale it is written in, the source one always."""
     from fastedgy import context
     from fastedgy.config import BaseSettings
     from fastedgy.dependencies import get_service, has_service
+    from fastedgy.i18n.service import I18n
 
     fallback = _fallback_locale()
 
@@ -224,21 +225,13 @@ def translations_of(message: TranslatableString) -> dict[str, str]:
         return {fallback: message.render()}
 
     settings = get_service(BaseSettings)
-    kept = settings.source_locale or fallback
-    source = message.message
-
-    try:
-        source = message.message.format(**message.kwargs) if message.kwargs else message.message
-    except KeyError:
-        pass
+    written = {settings.source_locale or fallback, *get_service(I18n).locales_of(message.message)}
     translations: dict[str, str] = {}
 
     for locale in dict.fromkeys([*settings.available_locales, fallback]):
-        with context.locale(locale):
-            text = message.render()
-
-        if text != source or locale == kept:
-            translations[locale] = text
+        if locale in written:
+            with context.locale(locale):
+                translations[locale] = message.render()
 
     return translations
 

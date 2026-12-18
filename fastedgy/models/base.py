@@ -487,6 +487,9 @@ def _enrich_serialization_json_schema(model_cls: type, json_schema: dict[str, An
     return json_schema
 
 
+_FACTORYIZED_MARK = "fastedgy_callable_defaults_factoryized"
+
+
 def _factoryize_callable_defaults(core_schema: Any, seen: set[int]) -> None:
     """Turn a callable literal ``default`` in a core schema into a ``default_factory``.
 
@@ -494,13 +497,21 @@ def _factoryize_callable_defaults(core_schema: Any, seen: set[int]) -> None:
     callable, i.e. a factory rather than a literal value. Pydantic warns when it tries
     to JSON-encode such a default into the schema; moving it to a ``default_factory``
     (which Pydantic calls, never encodes) drops the warning while the ORM keeps reading
-    ``field.default`` for its own value computation."""
+    ``field.default`` for its own value computation.
+
+    A schema already walked carries a mark in its metadata and is skipped: Pydantic hands
+    back the cached schema of a model each time another schema nests it, which would
+    otherwise be walked again in full every time."""
     if id(core_schema) in seen:
         return
 
     seen.add(id(core_schema))
 
     if isinstance(core_schema, dict):
+        metadata = core_schema.get("metadata")
+        if isinstance(metadata, dict) and metadata.get(_FACTORYIZED_MARK):
+            return
+
         if (
             core_schema.get("type") == "default"
             and "default_factory" not in core_schema
@@ -547,6 +558,7 @@ class BaseModel(Model, metaclass=ModelMeta):
     def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
         schema = handler(source)
         _factoryize_callable_defaults(schema, set())
+        schema.setdefault("metadata", {})[_FACTORYIZED_MARK] = True
         return schema
 
     @classmethod
@@ -874,6 +886,7 @@ class BaseView(Model, metaclass=ModelMeta):
     def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
         schema = handler(source)
         _factoryize_callable_defaults(schema, set())
+        schema.setdefault("metadata", {})[_FACTORYIZED_MARK] = True
         return schema
 
     @classmethod

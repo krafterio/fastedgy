@@ -44,3 +44,9 @@ def test_input_required_fk_excludes_null(setup_openapi_app: FastEdgy) -> None:
     args = get_args(annotation)
 
     assert annotation is ForeignKeyInput or (int in args and type(None) not in args)
+
+
+def test_a_foreign_key_is_titled_after_its_field(setup_openapi_app: FastEdgy) -> None:
+    schemas = setup_openapi_app.openapi()["components"]["schemas"]
+
+    assert schemas["CustomViewFavorite"]["properties"]["view"]["title"] == "View"

@@ -383,19 +383,22 @@ def _target_ref(field: Any) -> dict[str, Any]:
     return {"$ref": f"#/components/schemas/{name}"} if name else dict(_PARTIAL_OBJECT)
 
 
-def _foreign_key_json_schema(prop: dict[str, Any], target_ref: dict[str, Any], nullable: bool) -> dict[str, Any]:
+def _foreign_key_json_schema(
+    prop: dict[str, Any], title: str, target_ref: dict[str, Any], nullable: bool
+) -> dict[str, Any]:
     """A foreign key renders as ``related model | object`` — the full related model
     or a partial ``{...}`` from an X-Fields selection — plus ``null`` when nullable.
     Built explicitly (not from the model's own rendering, which degrades to ``any``
-    for a cyclic relation)."""
+    for a cyclic relation). The title comes from the field: the one Pydantic renders
+    is the related model's, the field's or none, depending on the order the models
+    were built in."""
     variants: list[dict[str, Any]] = [target_ref, dict(_PARTIAL_OBJECT)]
     if nullable:
         variants.append({"type": "null"})
 
-    result: dict[str, Any] = {"anyOf": variants}
-    for key in ("title", "default"):
-        if key in prop:
-            result[key] = prop[key]
+    result: dict[str, Any] = {"anyOf": variants, "title": title}
+    if "default" in prop:
+        result["default"] = prop["default"]
     return result
 
 
@@ -463,7 +466,10 @@ def _enrich_serialization_json_schema(model_cls: type, json_schema: dict[str, An
         if _is_foreign_key_field(field):
             if field_name in properties:
                 properties[field_name] = _foreign_key_json_schema(
-                    properties[field_name], _target_ref(field), bool(field.null)
+                    properties[field_name],
+                    getattr(field, "title", None) or field_name.replace("_", " ").title(),
+                    _target_ref(field),
+                    bool(field.null),
                 )
         elif getattr(field, "is_generic_foreign_key", False):
             properties[field_name] = _generic_reference_json_schema(field_name.replace("_", " ").title(), field)

@@ -83,6 +83,19 @@ async def test_enqueuing_a_stopped_task_resets_its_run(setup_db: FastEdgy) -> No
     assert task.claimed_by is None
 
 
+@pytest.mark.parametrize("start", [QueuedTaskState.failed, QueuedTaskState.cancelled])
+async def test_enqueuing_a_failed_or_cancelled_task_resets_its_run(setup_db: FastEdgy, start: QueuedTaskState) -> None:
+    task = await _saved(QueuedTaskState.doing, retry_count=3, claimed_by="server")
+    task.exception_name = "ValueError"
+    task = await _moved(await _moved(task, start), QueuedTaskState.enqueued)
+
+    assert task.state == QueuedTaskState.enqueued
+    assert (task.date_started, task.date_ended, task.date_failed, task.date_cancelled) == (None, None, None, None)
+    assert task.exception_name is None
+    assert task.retry_count == 0
+    assert task.claimed_by is None
+
+
 async def test_resuming_a_paused_task_keeps_its_place(setup_db: FastEdgy) -> None:
     task = await _saved()
     enqueued_at = task.date_enqueued
@@ -96,6 +109,7 @@ async def test_resuming_a_paused_task_keeps_its_place(setup_db: FastEdgy) -> Non
     [
         (QueuedTaskState.done, QueuedTaskState.enqueued),
         (QueuedTaskState.failed, QueuedTaskState.doing),
+        (QueuedTaskState.failed, QueuedTaskState.done),
         (QueuedTaskState.enqueued, QueuedTaskState.done),
         (QueuedTaskState.waiting, QueuedTaskState.doing),
     ],

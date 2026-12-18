@@ -75,7 +75,7 @@ A task changes state through the ORM, or the generated routes of its model, like
 | `doing` | `done`, `failed`, `stopped`, `cancelled` |
 | `stopped` | `enqueued`, `cancelled` |
 
-`waiting` holds a task back: no worker claims it until it is `enqueued` again, at its place in the queue. A `stopped` task enqueued again starts a new run, its dates, its error and its retry count reset. A `done`, `failed` or `cancelled` task never runs again: `duplicate()` makes a copy of it, enqueued, and `retry_task()` does so for these states.
+`waiting` holds a task back: no worker claims it until it is `enqueued` again, at its place in the queue. A `stopped`, `failed` or `cancelled` task enqueued again starts a new run, its dates, its error and its retry count reset, and `retry_task()` does so for these states. A `done` task never runs again: `duplicate()` makes a copy of it, enqueued, and `retry_task()` does so for it.
 
 A running task stopped or cancelled this way is interrupted: the worker running it, in any process, cancels its coroutine. A synchronous function runs in a thread, which cannot be interrupted: it runs to its end, holding its slot until then, and its result is discarded.
 

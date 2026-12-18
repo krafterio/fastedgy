@@ -28,7 +28,7 @@ async def clear(ctx: cli.CliContext):
 @cli.argument("task_id", type=int)
 @cli.pass_cli_context
 async def retry(ctx: cli.CliContext, task_id: int):
-    """Retry a task by ID (clone if done, re-enqueue if stopped)."""
+    """Retry a task by ID (clone if done, re-enqueue it otherwise)."""
     # cli_queue.retry iterates a collection of ids
     await cli_queue.retry(ctx, [task_id])
 

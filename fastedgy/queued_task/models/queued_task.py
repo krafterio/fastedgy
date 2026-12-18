@@ -217,7 +217,12 @@ _TRANSITIONS: dict[QueuedTaskState, tuple[QueuedTaskState, ...]] = {
         QueuedTaskState.cancelled,
     ),
     QueuedTaskState.stopped: (QueuedTaskState.enqueued, QueuedTaskState.cancelled),
+    QueuedTaskState.failed: (QueuedTaskState.enqueued,),
+    QueuedTaskState.cancelled: (QueuedTaskState.enqueued,),
 }
+
+# The states a task leaves to run again as itself, its last run wiped.
+_RERUN_FROM = (QueuedTaskState.stopped, QueuedTaskState.failed, QueuedTaskState.cancelled)
 
 _END_DATES: dict[QueuedTaskState, str] = {
     QueuedTaskState.done: "date_done",
@@ -279,7 +284,7 @@ async def on_queued_task_pre_save(
     now = datetime.now(UTC)
 
     if state == QueuedTaskState.enqueued:
-        if stored is not None and stored.state == QueuedTaskState.stopped:
+        if stored is not None and stored.state in _RERUN_FROM:
             column_values.update(
                 _RUN_FIELDS,
                 date_started=None,

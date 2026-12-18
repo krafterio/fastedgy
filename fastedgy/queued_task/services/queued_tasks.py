@@ -525,8 +525,8 @@ class QueuedTasks:
 
     async def retry_task(self, task_id: int) -> "QueuedTask":
         """
-        Retry a task by ID. If task is done/failed/cancelled, clone it.
-        If task is stopped, just re-enqueue it.
+        Retry a task by ID. A done task is cloned; a stopped, failed or
+        cancelled one is re-enqueued as itself.
 
         Args:
             task_id: ID of the task to retry
@@ -542,7 +542,7 @@ class QueuedTasks:
             raise ValueError(f"Task {task_id} is already enqueued")
         elif task.state == QueuedTaskState.doing:
             raise ValueError(f"Task {task_id} is currently running")
-        elif task.state == QueuedTaskState.stopped:
+        elif task.state in (QueuedTaskState.stopped, QueuedTaskState.failed, QueuedTaskState.cancelled):
             task.state = QueuedTaskState.enqueued
 
             # Isolated transaction with serialization-conflict retry
@@ -551,7 +551,7 @@ class QueuedTasks:
             await with_transaction(task.save)
             return task
         else:
-            # A finished task is never run again: a copy of it is.
+            # A task done is never run again: a copy of it is.
             from fastedgy.orm import with_transaction
 
             return await with_transaction(partial(task.duplicate, {"name": f"{task.name}_retry"}))
